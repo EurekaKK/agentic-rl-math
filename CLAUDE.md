@@ -14,6 +14,7 @@
 - **项目阶段（Day 15 起）**：可以直接写工程代码（脚手架、评测、数据处理），但核心逻辑（奖励函数、advantage、loss mask、工具接入）要讲清楚原理。用户需要在面试中能解释每一行。
 - 完成某天的任务后，在 PLAN.md 里勾选对应项；实验结果填到 PLAN.md 末尾的结果表里。
 - 学习笔记放在 `notes/dayNN.md`。
+- Git：每天的内容在新分支 `dayNN` 上提交，再用 `git merge --no-ff` 合并回 `main`，然后删除分支。只在用户要求时提交。
 
 ## 目录结构
 
@@ -27,7 +28,9 @@ scripts/         训练和评测的启动脚本
 configs/         实验配置
 ```
 
-目录在用到时再创建。数据集、模型权重、日志、checkpoint 一律**不放进仓库**，放到下面服务器的对应目录。
+目录在用到时再创建。
+
+本地 Mac 上有一个 uv 建的 `.venv`（Python 3.12，torch 支持 CPU 和 MPS，另有 numpy、matplotlib、jupyter），用于不需要 GPU 的学习练习（Day 1–6）。运行：`.venv/bin/python <脚本>`。数据集、模型权重、日志、checkpoint 一律**不放进仓库**，放到下面服务器的对应目录。
 
 ## A800 服务器
 
