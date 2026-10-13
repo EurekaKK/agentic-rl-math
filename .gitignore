@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# 大文件不进仓库：数据集、权重、日志放服务器对应目录
+results/
+data/
+checkpoints/
+outputs/
+runs/
+wandb/
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.parquet
+
+# 系统文件
+.DS_Store
