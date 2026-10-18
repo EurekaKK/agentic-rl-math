@@ -22,7 +22,8 @@
 - [x] **Day 2**：补 PyTorch 基础：tensor、autograd、`nn.Module`、优化器、训练循环；写一个 MNIST 分类器，跑通训练和测试。
 - [x] **Day 3**：看「Let's build GPT: from scratch, in code, spelled out」前半部分：bigram 模型、数据批处理、self-attention 的矩阵推导（mask、softmax、缩放因子 √d）。
 - [x] **Day 4**：看后半部分：多头注意力、FFN、残差连接、LayerNorm、Dropout；训出一个能生成文本的小 GPT。
-- [ ] **Day 5**：读 Datawhale happy-llm 的 Transformer 和 Decoder-only 章节；补 RoPE、RMSNorm、SwiGLU，以及 GPT 和 LLaMA 结构的差异。
+- [x] **Day 5**：读 Datawhale happy-llm 的 Transformer 和 Decoder-only 章节；补 RoPE、RMSNorm、SwiGLU，以及 GPT 和 LLaMA 结构的差异。
+- [ ] **Day 5 补充（约 1 小时）**：彻底搞懂 RoPE 的数学。看一个 RoPE 讲解视频，然后完成 `learn/day05_llama/rope_lab.py`：二维旋转矩阵 → 复数视角 → 高维 RoPE 矩阵，并和 `apply_rope` 的高效实现对上；画「指针」图和远程衰减图。笔记写在 `notes/day05_rope.md`。
 - [ ] **Day 6**：**不看任何资料，从头手写** MHA、Transformer Block 和 causal mask，再和 Day 4 的代码对比。
 - [ ] **Day 7**：机动日，补没弄懂的部分。顺便在服务器上建好 `llm` 环境（步骤见 CLAUDE.md），确认 `torch.cuda.is_available()` 为 True。
 
