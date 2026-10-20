@@ -80,7 +80,8 @@ rsync -avP THZ:/home/zhangke/artifacts/eureka/llm/ /Users/eureka/codes/llm/resul
 |---|---|---|
 | huggingface.co | 不通 | 设置 `HF_ENDPOINT=https://hf-mirror.com`；ModelScope 也可用 |
 | PyPI 官方源 | 很慢 | 用 `https://mirrors.aliyun.com/pypi/simple/` |
-| download.pytorch.org | 不通 | 用 `https://mirrors.aliyun.com/pytorch-wheels/cu128/`（`-f` 方式） |
+| download.pytorch.org | 2026-10-20 实测能连上（约 5 MB/s），以前不通 | 默认用 `https://mirrors.aliyun.com/pytorch-wheels/cu128/`（`--find-links` 方式） |
+| 用 pip 下载大文件 | 很慢（约 0.3 MB/s），同一镜像用 curl 或 uv 下载可达 8–10 MB/s | 装包用服务器上已有的 `/home/zhangke/.local/bin/uv`，它会并行下载 |
 | GitHub（git clone） | 正常 | 直接用 |
 
 镜像只配置在项目环境内，**不要改共享账号的全局 pip 配置**。
@@ -94,17 +95,21 @@ rsync -avP THZ:/home/zhangke/artifacts/eureka/llm/ /Users/eureka/codes/llm/resul
 
 服务器上已有的 `minimind-learning` 等环境不是本项目创建的，不要修改。
 
-建环境（服务器手册里的 conda `pytorch-cuda` 方式不推荐，PyTorch 已不再更新 conda 包，改用 pip）：
+建环境（服务器手册里的 conda `pytorch-cuda` 方式不推荐，PyTorch 已不再更新 conda 包；用 micromamba 建环境，再用 uv 装包）。`llm` 环境已于 Day 7 建好（torch 2.11.0+cu128）：
 
 ```bash
 mamba create -n llm python=3.10 -c conda-forge -y
-mamba activate llm
-pip config --site set global.index-url https://mirrors.aliyun.com/pypi/simple/
-pip install torch torchvision -f https://mirrors.aliyun.com/pytorch-wheels/cu128/
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+mamba run -n llm pip config --site set global.index-url https://mirrors.aliyun.com/pypi/simple/
+uv pip install --python /home/zhangke/.micromamba/envs/llm/bin/python \
+  --index-url https://mirrors.aliyun.com/pypi/simple/ \
+  --find-links https://mirrors.aliyun.com/pytorch-wheels/cu128/ \
+  -r requirements-llm.txt
+mamba run -n llm python scripts/check_gpu.py
 ```
 
-安装 vLLM 和 verl 时，以它们要求的 torch 版本为准，必要时重装 torch。依赖记录在仓库里的 `requirements.txt` 或 `environment.yml`。
+- **torch 一定要写全版本号**，比如 `torch==2.11.0+cu128`。阿里云 PyPI 上有版本更新的默认构建，只写 `torch` 时 pip 和 uv 会优先装那个，而不是 `--find-links` 里的 cu128 版本。
+- 安装 vLLM 和 verl 时，以它们要求的 torch 版本为准，必要时重装 torch。依赖记录在仓库里：`llm` 环境是 `requirements-llm.txt`。
+- `/home/zhangke/.cache/eureka-wheels/` 存了下载好的 torch wheel，重建环境时可以直接用。
 
 ### 运行实验
 
