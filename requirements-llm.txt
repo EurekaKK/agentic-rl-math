@@ -7,3 +7,8 @@
 #     -r requirements-llm.txt
 torch==2.11.0+cu128
 torchvision==0.26.0+cu128
+
+# Day 8：MiniMind 训练脚本实际用到的包，版本取自 third_party/minimind/requirements.txt。
+# 没有装它的全部依赖：里面锁定的 trl==0.13.0 等旧版本，会和阶段 2 的 GRPO 冲突。
+transformers==4.57.6
+datasets==3.6.0

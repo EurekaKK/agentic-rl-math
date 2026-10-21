@@ -31,7 +31,7 @@
 
 产出：搞懂预训练 → SFT → LoRA → DPO 每一步的数据格式、loss 和超参数。
 
-- [ ] **Day 8**：在服务器上 clone MiniMind，安装依赖，下载数据集；通读 README，画出整个训练流程。
+- [x] **Day 8**：在服务器上 clone MiniMind，安装依赖，下载数据集；通读 README，画出整个训练流程。
 - [ ] **Day 9**：精读模型代码：RMSNorm、RoPE、GQA、SwiGLU FFN、KV Cache；对照 Day 5 的笔记。
 - [ ] **Day 10**：读预训练脚本（数据打包、next-token loss、学习率调度、梯度累积、bf16 混合精度），在 tmux 里启动预训练。
 - [ ] **Day 11**：读 SFT 脚本（chat template、只对 assistant 部分算 loss 的 mask），跑 SFT，和预训练模型对比生成效果。
