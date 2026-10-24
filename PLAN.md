@@ -34,7 +34,7 @@
 - [x] **Day 8**：在服务器上 clone MiniMind，安装依赖，下载数据集；通读 README，画出整个训练流程。
 - [x] **Day 9**：精读模型代码：RMSNorm、RoPE、GQA、SwiGLU FFN、KV Cache；对照 Day 5 的笔记。
 - [x] **Day 10**：读预训练脚本（数据打包、next-token loss、学习率调度、梯度累积、bf16 混合精度），在 tmux 里启动预训练。
-- [ ] **Day 11**：读 SFT 脚本（chat template、只对 assistant 部分算 loss 的 mask），跑 SFT，和预训练模型对比生成效果。
+- [x] **Day 11**：读 SFT 脚本（chat template、只对 assistant 部分算 loss 的 mask），跑 SFT，和预训练模型对比生成效果。
 - [ ] **Day 12**：读 LoRA 实现（低秩分解、只训练 A/B 矩阵、合并权重），跑一次 LoRA，算出可训练参数占比。
 - [ ] **Day 13**：读 DPO 实现（reference model、β、loss 推导思路），跑 DPO，观察 chosen 和 rejected 的 reward 变化。
 - [ ] **Day 14**：总结一页笔记：预训练、SFT、RLHF 的区别；LoRA 原理；DPO 和 PPO 的区别。这些都是面试高频题。
