@@ -37,7 +37,7 @@
 - [x] **Day 11**：读 SFT 脚本（chat template、只对 assistant 部分算 loss 的 mask），跑 SFT，和预训练模型对比生成效果。
 - [x] **Day 12**：读 LoRA 实现（低秩分解、只训练 A/B 矩阵、合并权重），跑一次 LoRA，算出可训练参数占比。
 - [x] **Day 13**：读 DPO 实现（reference model、β、loss 推导思路），跑 DPO，观察 chosen 和 rejected 的 reward 变化。
-- [ ] **Day 14**：总结一页笔记：预训练、SFT、RLHF 的区别；LoRA 原理；DPO 和 PPO 的区别。这些都是面试高频题。
+- [x] **Day 14**：总结一页笔记：预训练、SFT、RLHF 的区别；LoRA 原理；DPO 和 PPO 的区别。这些都是面试高频题。
 
 ## 阶段 2：Baseline 与纯推理 GRPO（Day 15–28）
 
