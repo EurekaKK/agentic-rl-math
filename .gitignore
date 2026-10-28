@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 .venv/
 .ipynb_checkpoints/
+*.egg-info/
+.pytest_cache/
 
 # 大文件不进仓库：数据集、权重、日志放服务器对应目录
 results/
