@@ -2,7 +2,7 @@
 
 ## 服务器环境
 
-- 新建 micromamba 环境 `llm`：Python 3.10.22，torch 2.11.0+cu128，torchvision 0.26.0+cu128。依赖记录在 `requirements-llm.txt`，建法写进了 CLAUDE.md。
+- 新建 micromamba 环境 `llm`：Python 3.10.22，torch 2.11.0+cu128，torchvision 0.26.0+cu128。依赖记录在 `requirements-llm.txt`，建法写进了 AGENTS.md。
 - `torch.cuda.is_available()` 为 True，识别出 A800 80GB PCIe，算力 8.0，支持 bf16。
 - `scripts/check_gpu.py`：检查 CUDA、测 bf16 矩阵乘法的吞吐，再把 Day 6 手写的 Block（C=1536，12 头，和 Qwen2.5-1.5B 同宽）放到 GPU 上跑一次前向和反向。今天 GPU 被 llm-sc 的任务占满，这一步还没跑。
 
