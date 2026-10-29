@@ -7,7 +7,7 @@ name = "agentic-rl"
 version = "0.1.0"
 description = "Agentic RL: GRPO with multi-turn Python tool use on Qwen3-1.7B"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["sympy>=1.12"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
