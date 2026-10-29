@@ -1,8 +1,4 @@
-"""答案判分的单元测试。
-
-Day 16 实现 ``rewards/answer.py`` 后，把模块级的 ``pytestmark`` 删掉。
-现在用 skip 标记，避免 Day 15 的骨架一跑 pytest 就红一片。
-"""
+"""答案判分的单元测试。"""
 
 import pytest
 
@@ -11,9 +7,8 @@ from agentic_rl.rewards.answer import (
     extract_gsm8k_answer,
     extract_last_boxed,
     grade,
+    normalize_answer,
 )
-
-pytestmark = pytest.mark.skip(reason="Day 16：实现 rewards/answer.py 后删除这一行")
 
 
 @pytest.mark.parametrize(
@@ -25,6 +20,7 @@ pytestmark = pytest.mark.skip(reason="Day 16：实现 rewards/answer.py 后删�
         (r"\boxed{1} and \boxed{2}", "2"),
         ("no box here", None),
         (r"\boxed{1", None),
+        (r"\boxed{}", None),
     ],
 )
 def test_extract_last_boxed(text, expected):
@@ -37,11 +33,19 @@ def test_extract_last_boxed(text, expected):
         ("#### 18", "18"),
         ("The answer is 1,000\n#### 1,000", "1,000"),
         (r"so \boxed{7}", "7"),
+        ("The answer is 18 apples", "18"),
         ("no answer", None),
     ],
 )
 def test_extract_gsm8k_answer(text, expected):
     assert extract_gsm8k_answer(text) == expected
+
+
+def test_normalize_kind():
+    assert normalize_answer(r"\frac{1}{2}").kind == "number"
+    assert normalize_answer("x + 1").kind == "expression"
+    assert normalize_answer(None).kind == "none"
+    assert normalize_answer(r"\boxed{}").kind == "none"
 
 
 @pytest.mark.parametrize(
@@ -52,8 +56,16 @@ def test_extract_gsm8k_answer(text, expected):
         ("$18", "18"),
         ("1/2", "0.5"),
         (r"\frac{1}{2}", "0.5"),
+        (r"\frac12", "0.5"),
+        (r"\sqrt2", r"\sqrt{2}"),
+        (r"x = 3", "3"),
         (r"\sqrt{2}", r"2^{1/2}"),
         ("x^2 + 2x + 1", "(x+1)^2"),
+        ("1,000", "1000"),
+        ("18 apples", "18"),
+        ("(-3)", "-3"),
+        (r"50\%", "0.5"),
+        ("2x + 2", "2(x + 1)"),
     ],
 )
 def test_equivalent(pred, gold):
@@ -66,6 +78,8 @@ def test_equivalent(pred, gold):
         ("17", "18"),
         ("1/3", "0.5"),
         (r"\sqrt{2}", "1.414"),
+        ("2x", "2"),
+        ("5y", "5"),
     ],
 )
 def test_not_equivalent(pred, gold):
@@ -76,3 +90,26 @@ def test_grade_without_answer():
     result = grade("I don't know", "18", dataset="gsm8k")
     assert not result.correct
     assert result.pred.kind == "none"
+
+
+def test_grade_gsm8k_fallback():
+    result = grade("The answer is 18 apples", "18", dataset="gsm8k")
+    assert result.correct
+
+
+def test_grade_math_boxed_fraction():
+    result = grade(r"so the answer is \boxed{\frac{1}{2}}", "0.5", dataset="math")
+    assert result.correct
+    assert result.pred.kind == "number"
+
+
+def test_grade_multiple_distinct_boxes_is_ambiguous():
+    result = grade(r"maybe \boxed{5} or \boxed{6}", "6", dataset="math")
+    assert not result.correct
+    assert result.ambiguous
+
+
+def test_grade_repeated_same_box_is_not_ambiguous():
+    result = grade(r"\boxed{6} ... final \boxed{6}", "6", dataset="math")
+    assert result.correct
+    assert not result.ambiguous
