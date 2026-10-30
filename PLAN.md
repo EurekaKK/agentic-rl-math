@@ -49,10 +49,10 @@
 
 - [x] **Day 15**：搭项目代码结构；选定基座模型 **Qwen3-1.7B**（主实验非思考模式）；云平台改为 **2×48G 同机实例**（智星云 2×4090 ¥2.53/卡时主用、共绩 ¥3.02/卡时备用；A6000/A40 48G 更稳；AutoDL 全无货），训练 FSDP=2 + rollout vLLM TP=2；预算约 ¥240–330，上限 ¥450；实机检查：A100 80G 可用（bf16 241.9 TFLOPS），但 15GB 内存不够 GRPO，Day 20 需 64GB；笔记见 `notes/day15.md`。
 - [x] **Day 16**：答案抽取和判分模块：GSM8K 的数值答案、MATH 的 `\boxed{}`、数值和表达式等价；单元测试覆盖边界情况，比如格式不对、有多个答案。这就是后面奖励函数的核心。笔记见 `notes/day16.md`。
-- [ ] **Day 17**：评测脚本：vLLM 批量生成 + 判分 + 统计准确率。本地用几条现成的回答跑通判分和统计，生成部分到云上再跑。
+- [x] **Day 17**：评测脚本：`eval/datasets.py` 读 jsonl/parquet、`eval/generate.py`（vLLM，`n>1` 一次采样多条）、`eval/run.py` 边跑边写明细、`scripts/eval_zeroshot.py`；本地用 6 条现成回答跑通判分和统计（33.3%，含歧义、空回答、截断各 1 条）；生成结果带 `finish_reason`，截断单独统计。评测集定为 **MATH-500**（500 条，和文献可比），训练用 GSM8K train + MATH-lighteval train。笔记见 `notes/day17.md`。
 - [ ] **Day 18**：Python 沙箱工具：子进程执行、超时、内存限制、输出截断，写单元测试。
 - [ ] **Day 19**：ReAct prompt Agent 的多轮循环（模型写代码 → 沙箱执行 → 结果拼回上下文），本地用 `Qwen2.5-0.5B-Instruct` 在 MPS 上跑几道题，把循环逻辑调通。
-- [ ] **Day 20 [周末]**：云端初始化：开实例，装 verl 环境（优先用官方镜像），模型和数据下载到数据盘，写好跑完自动关机的脚本；评测 zero-shot CoT（baseline 0）和 ReAct Agent（**baseline 1**），测准确率和平均工具调用次数。
+- [ ] **Day 20 [周末]**：云端初始化：开实例，装 verl 环境（优先用官方镜像），模型和数据（GSM8K test + MATH-500 评测集、GSM8K train + MATH-lighteval train 训练集）下载到数据盘，写好跑完自动关机的脚本；评测 zero-shot CoT（baseline 0）和 ReAct Agent（**baseline 1**），测准确率和平均工具调用次数。
 - [ ] **Day 21**：读 DeepSeekMath 论文中的 GRPO 部分，手推组内 advantage 和 KL 项；写清楚 PPO、GRPO、DPO 三者的区别。
 - [ ] **Day 22**：读 verl 的 GSM8K GRPO 示例：数据格式、reward 函数接口、rollout 流程，以及关键超参（组大小、学习率、KL 系数、最大长度）。
 - [ ] **Day 23**：数据预处理（GSM8K train + MATH 训练集子集 → parquet）；把 Day 16 的判分接成 verl 的 reward 函数，加上格式奖励；本地单元测试。
