@@ -28,6 +28,14 @@ TOP_K = 20
 MAX_PROMPT_TOKENS = 512
 MAX_RESPONSE_TOKENS = 1024
 
+# 工具沙箱预算：Day 19 的 ReAct 和 Day 29 的 verl 工具共用同一套值。
+# 评测和训练不一致，会让“工具失败”的分布和 reward 分布对不上，和采样参数一样要钉死。
+SANDBOX_TIMEOUT_S = 5.0  # 单次工具调用的墙钟上限
+SANDBOX_MEMORY_MB = 1024  # RLIMIT_AS，只在 Linux 生效（macOS 不支持，见 notes/day18.md）
+# 工具输出会进上下文，所以这个数和 MAX_RESPONSE_TOKENS 是耦合的：
+# 4 轮 × 约 300 token 的工具输出，要能塞进 rollout 的 max_model_len（Day 29 定 4096）。
+MAX_TOOL_OUTPUT_CHARS = 1200
+
 # Qwen3 的混合思考模式。主实验关闭 thinking：
 # 1) 和 Qwen2.5 风格的 CoT baseline 可比；
 # 2) 1.7B 级模型的 thinking 很容易写满 1024 token；
