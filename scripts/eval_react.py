@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""ReAct Agent 评测（baseline 1，Day 20）。
+
+多轮工具调用，按轮批量生成（vLLM），和 baseline 0 用同一套判分和统计：
+
+    python scripts/eval_react.py \
+        --data /root/data/datasets/gsm8k_test.parquet --dataset gsm8k \
+        --model /root/data/models/Qwen3-1.7B --limit 50 \
+        --out /root/results/react_gsm8k.jsonl
+
+本地只跑循环逻辑（无 GPU）时用 ``scripts/react_local.py``；这个脚本是云端真评测。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from agentic_rl.agent.render import PYTHON_TOOL, build_render  # noqa: E402
+from agentic_rl.config import (  # noqa: E402
+    ENABLE_THINKING,
+    MAX_RESPONSE_TOKENS,
+    TEMPERATURE,
+)
+from agentic_rl.eval.datasets import load_problems  # noqa: E402
+from agentic_rl.eval.generate import generate_batch  # noqa: E402
+from agentic_rl.eval.metrics import format_summary  # noqa: E402
+from agentic_rl.eval.react_eval import evaluate_react  # noqa: E402
+from agentic_rl.prompts import REACT_TOOL_SYSTEM_PROMPT  # noqa: E402
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", required=True, help="评测集 .jsonl / .parquet")
+    parser.add_argument("--dataset", default="gsm8k", choices=["gsm8k", "math"])
+    parser.add_argument("--model", default="Qwen/Qwen3-1.7B", help="模型 ID 或本地权重目录")
+    parser.add_argument("--limit", type=int, default=None, help="只跑前 N 条")
+    parser.add_argument("--max-turns", type=int, default=4, help="模型调用轮数上限")
+    parser.add_argument("--max-tokens", type=int, default=MAX_RESPONSE_TOKENS, help="单轮生成上限")
+    parser.add_argument("--temperature", type=float, default=TEMPERATURE)
+    parser.add_argument("--out", default=None, help="明细 jsonl 输出路径")
+    parser.add_argument("--gpu-memory-utilization", type=float, default=0.85)
+    parser.add_argument("--max-model-len", type=int, default=4096)
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    problems = load_problems(args.data, args.dataset, limit=args.limit)
+
+    from transformers import AutoTokenizer
+
+    os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+    tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
+    # 工具 schema 走模板的 tools=，而不是写在 system prompt 正文里（Day 20 实测）
+    render = build_render(tokenizer, tools=PYTHON_TOOL, thinking=ENABLE_THINKING)
+
+    def generate(prompts):
+        # generate_batch 返回的是「每个 prompt 的 n 条」，ReAct 每轮只要 1 条
+        batched = generate_batch(
+            prompts,
+            model=args.model,
+            max_tokens=args.max_tokens,
+            temperature=args.temperature,
+            max_model_len=args.max_model_len,
+            gpu_memory_utilization=args.gpu_memory_utilization,
+        )
+        return [samples[0] for samples in batched]
+
+    records, summary = evaluate_react(
+        problems,
+        render=render,
+        generate=generate,
+        max_turns=args.max_turns,
+        system_prompt=REACT_TOOL_SYSTEM_PROMPT,
+        out_path=args.out,
+    )
+    print(format_summary(f"react agent ({args.dataset})", summary))
+    if args.out:
+        print(f"明细已写入 {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

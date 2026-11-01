@@ -37,3 +37,16 @@ Rules:
 - Do not invent observations; wait for the real one.
 - When you know the final answer, do not call the tool again. Write the answer in \\boxed{}.
 """
+
+
+# 工具 schema 通过 chat template 的 ``tools=`` 参数注入时用这个短版 system prompt：
+# 调用格式由模板负责，这里只讲策略（什么时候用、怎么收尾）。Day 20 实测：Qwen3-1.7B
+# 用长版正文 prompt 一次都不调用，换成 tools= 后立刻开始调用。
+REACT_TOOL_SYSTEM_PROMPT = """You are a math problem solver with access to a Python interpreter tool.
+
+Use the tool for arithmetic, brute force, or checking your work. Only the Python
+standard library is available; print every value you need, because the tool only
+returns what the program prints.
+
+When you know the final answer, stop calling the tool and write it in \\boxed{}.
+"""
