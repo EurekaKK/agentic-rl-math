@@ -51,7 +51,7 @@
 - [x] **Day 16**：答案抽取和判分模块：GSM8K 的数值答案、MATH 的 `\boxed{}`、数值和表达式等价；单元测试覆盖边界情况，比如格式不对、有多个答案。这就是后面奖励函数的核心。笔记见 `notes/day16.md`。
 - [x] **Day 17**：评测脚本：`eval/datasets.py` 读 jsonl/parquet、`eval/generate.py`（vLLM，`n>1` 一次采样多条）、`eval/run.py` 边跑边写明细、`scripts/eval_zeroshot.py`；本地用 6 条现成回答跑通判分和统计（33.3%，含歧义、空回答、截断各 1 条）；生成结果带 `finish_reason`，截断单独统计。评测集定为 **MATH-500**（500 条，和文献可比），训练用 GSM8K train + MATH-lighteval train。笔记见 `notes/day17.md`。
 - [x] **Day 18**：Python 沙箱工具：子进程执行（独立会话，超时 `killpg` 连孙进程一起清）、`RLIMIT_CPU/AS/FSIZE`、输出落盘 + 保留头尾截断、临时目录和环境变量清洗；三个预算收进 `config.py`（5s / 1024MB / 1200 字符）。内存上限只在 Linux 生效：macOS 实测 `setrlimit(RLIMIT_AS/DATA)` 直接 EINVAL，同一进程里 `NOFILE/NPROC/FSIZE/CPU/STACK` 都能改。12 个测试。笔记见 `notes/day18.md`。
-- [ ] **Day 19**：ReAct prompt Agent 的多轮循环（模型写代码 → 沙箱执行 → 结果拼回上下文），本地用 `Qwen2.5-0.5B-Instruct` 在 MPS 上跑几道题，把循环逻辑调通。
+- [x] **Day 19**：ReAct prompt Agent 循环：`agent/parse.py`（`<tool_call>` JSON + 代码块兜底）、`agent/react.py`（`chat`/`execute` 注入、observation 用 `user` 角色、轮数用完算错）、`prompts.py` 定工具接口；本地 Qwen2.5-0.5B-Instruct + MPS 跑 3 道 GSM8K（33.3%，1/3 题调用工具）。关键发现：0.5B 不会主动发起 JSON 工具调用（zero-shot 和 one-shot 都 0/2），但会写 ```python 代码块、也能正确使用 observation；算错是因为计划本身错（漏了早餐吃掉的 3 个蛋）——**工具不修正错误计划**。baseline 1 要在 Day 20 换 Qwen3-1.7B 重测。14 个新测试。笔记见 `notes/day19.md`。
 - [ ] **Day 20 [周末]**：云端初始化：开实例，装 verl 环境（优先用官方镜像），模型和数据（GSM8K test + MATH-500 评测集、GSM8K train + MATH-lighteval train 训练集）下载到数据盘，写好跑完自动关机的脚本；评测 zero-shot CoT（baseline 0）和 ReAct Agent（**baseline 1**），测准确率和平均工具调用次数。
 - [ ] **Day 21**：读 DeepSeekMath 论文中的 GRPO 部分，手推组内 advantage 和 KL 项；写清楚 PPO、GRPO、DPO 三者的区别。
 - [ ] **Day 22**：读 verl 的 GSM8K GRPO 示例：数据格式、reward 函数接口、rollout 流程，以及关键超参（组大小、学习率、KL 系数、最大长度）。
