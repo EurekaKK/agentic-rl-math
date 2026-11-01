@@ -1,6 +1,8 @@
 """Prompt 模板。
 
-Day 19 会把 ReAct 的 system prompt 和工具调用格式定下来；这里先放设计约束。
+ReAct 的工具接口在 Day 19 定下来：``<tool_call>`` + JSON，和 Qwen 原生工具调用、
+verl 的解析器（Day 29）保持同一个格式。prompt Agent（baseline 1）和后面的 RL 训练
+用同一个接口，四组对比才公平。
 """
 
 from __future__ import annotations
@@ -12,16 +14,26 @@ COT_SYSTEM_PROMPT = (
 
 REACT_SYSTEM_PROMPT = """You are a math problem solver with access to a Python interpreter.
 
-You can call the tool by writing a block like:
+When you need to compute something, call the tool. Write exactly one call per turn:
 <tool_call>
-{"name": "python", "arguments": {"code": "..."}}
+{"name": "python", "arguments": {"code": "print(123 * 456)"}}
 </tool_call>
 
-The tool returns its stdout/stderr. Use it for arithmetic, brute force, or checking your work.
-When you have the final answer, write it in \\boxed{} and do not call the tool again.
+The code is a JSON string: use \\n for line breaks, and escape quotes inside strings.
+Only the Python standard library is available. Print every value you need, because
+the tool only returns what the program prints.
+
+The tool replies with:
+<observation>
+python exit_code=0 duration=0.04s
+stdout:
+56088
+stderr:
+(empty)
+</observation>
 
 Rules:
-- Only use the Python standard library.
-- Print the values you need; the tool only returns stdout/stderr.
-- Do not fabricate tool output.
+- Read the observation before deciding the next step. If the code failed, fix it and call again.
+- Do not invent observations; wait for the real one.
+- When you know the final answer, do not call the tool again. Write the answer in \\boxed{}.
 """
