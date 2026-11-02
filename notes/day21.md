@@ -80,6 +80,22 @@ k1 在“从 π_θ 采样”的期望下等于 KL，但单个 token 可以为负
    `pstdev` 可能是 `6.5e-18`（浮点误差），除法会放大成 1e16 量级。用 `std < 1e-12`
    或者显式给 `abs_tol`。
 
+## 面试三句话（自己答的 + 修正）
+
+- **PPO 和 GRPO 的差别**：GRPO 去掉了 critic——PPO 要用 critic 逐 token 估计 `V(s_t)` 再做
+  GAE，GRPO 改用**同一道题 G 条采样的平均 reward** 当 baseline，advantage 就是组内归一化的
+  终局 reward。裁剪的 ratio 目标、KL 正则都还在，只是 KL 从 reward 挪进了 loss。
+
+- **GRPO 的 baseline 为什么不需要额外模型**：baseline 只要**和当前这个动作无关**（可以是题目、
+  甚至同组其他采样），减掉它不改变梯度期望；组均值天然满足，又和 reward 同题强相关，方差降得多。
+  注意别写成「和策略无关」——组均值就是从策略采样出来的，它只是不依赖**被求梯度的那个动作**。
+
+- **DPO 和它们的根本区别**：DPO 是**离线**的——固定的 chosen/rejected 偏好对，训练时不再从
+  当前策略采样；它把 KL 约束下最优策略的闭式解代回 reward，得到**隐式 reward**
+  （`β·log(π_θ/π_ref)` 的差），所以训练时不需要 reward model（但仍有 β 和 reference model）。
+  PPO/GRPO 是**在线**的：每一步从当前策略采样、用**显式 reward**（我们的项目里是规则判分，
+  不是 reward model）打分，因此能探索偏好数据之外的行为。
+
 ## 明天
 
 Day 22：读 verl 的 GSM8K GRPO 示例——数据格式、reward 函数接口、rollout 流程、
