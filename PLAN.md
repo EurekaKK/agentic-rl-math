@@ -53,7 +53,7 @@
 - [x] **Day 18**：Python 沙箱工具：子进程执行（独立会话，超时 `killpg` 连孙进程一起清）、`RLIMIT_CPU/AS/FSIZE`、输出落盘 + 保留头尾截断、临时目录和环境变量清洗；三个预算收进 `config.py`（5s / 1024MB / 1200 字符）。内存上限只在 Linux 生效：macOS 实测 `setrlimit(RLIMIT_AS/DATA)` 直接 EINVAL，同一进程里 `NOFILE/NPROC/FSIZE/CPU/STACK` 都能改。12 个测试。笔记见 `notes/day18.md`。
 - [x] **Day 19**：ReAct prompt Agent 循环：`agent/parse.py`（`<tool_call>` JSON + 代码块兜底）、`agent/react.py`（`chat`/`execute` 注入、observation 用 `user` 角色、轮数用完算错）、`prompts.py` 定工具接口；本地 Qwen2.5-0.5B-Instruct + MPS 跑 3 道 GSM8K（33.3%，1/3 题调用工具）。关键发现：0.5B 不会主动发起 JSON 工具调用（zero-shot 和 one-shot 都 0/2），但会写 ```python 代码块、也能正确使用 observation；算错是因为计划本身错（漏了早餐吃掉的 3 个蛋）——**工具不修正错误计划**。baseline 1 要在 Day 20 换 Qwen3-1.7B 重测。14 个新测试。笔记见 `notes/day19.md`。
 - [ ] **Day 20 [周末]**：云端初始化：开实例，装 verl 环境（优先用官方镜像），模型和数据（GSM8K test + MATH-500 评测集、GSM8K train + MATH-lighteval train 训练集）下载到数据盘，写好跑完自动关机的脚本；评测 zero-shot CoT（baseline 0）和 ReAct Agent（**baseline 1**），测准确率和平均工具调用次数。
-- [ ] **Day 21**：读 DeepSeekMath 论文中的 GRPO 部分，手推组内 advantage 和 KL 项；写清楚 PPO、GRPO、DPO 三者的区别。
+- [x] **Day 21**：读 DeepSeekMath 4.1（公式 1–4），推清组内 advantage `(r−mean)/std`、baseline 为什么与动作无关即可无偏、无梯度组（std=0）、KL 进 loss 与进 reward 的梯度区别、k1 与 k3（k3 恒非负，`low_var_kl`）。练习代码 `learn/day21_grpo/grpo_math.py`（四个函数）+ 6 个性质测试；踩坑：`Sequence` 不能做减法、`math.isclose(std, 0)` 判不了极小的 std。笔记见 `notes/day21.md`。
 - [ ] **Day 22**：读 verl 的 GSM8K GRPO 示例：数据格式、reward 函数接口、rollout 流程，以及关键超参（组大小、学习率、KL 系数、最大长度）。
 - [ ] **Day 23**：数据预处理（GSM8K train + MATH 训练集子集 → parquet）；把 Day 16 的判分接成 verl 的 reward 函数，加上格式奖励；本地单元测试。
 - [ ] **Day 24 [周末]**：纯推理 GRPO（不带工具）：先冒烟测试几十步，确认显存和日志正常，再启动正式训练，设置好跑完自动评测、关机。
