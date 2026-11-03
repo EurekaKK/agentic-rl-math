@@ -54,7 +54,7 @@
 - [x] **Day 19**：ReAct prompt Agent 循环：`agent/parse.py`（`<tool_call>` JSON + 代码块兜底）、`agent/react.py`（`chat`/`execute` 注入、observation 用 `user` 角色、轮数用完算错）、`prompts.py` 定工具接口；本地 Qwen2.5-0.5B-Instruct + MPS 跑 3 道 GSM8K（33.3%，1/3 题调用工具）。关键发现：0.5B 不会主动发起 JSON 工具调用（zero-shot 和 one-shot 都 0/2），但会写 ```python 代码块、也能正确使用 observation；算错是因为计划本身错（漏了早餐吃掉的 3 个蛋）——**工具不修正错误计划**。baseline 1 要在 Day 20 换 Qwen3-1.7B 重测。14 个新测试。笔记见 `notes/day19.md`。
 - [ ] **Day 20 [周末]**：云端初始化：开实例，装 verl 环境（优先用官方镜像），模型和数据（GSM8K test + MATH-500 评测集、GSM8K train + MATH-lighteval train 训练集）下载到数据盘，写好跑完自动关机的脚本；评测 zero-shot CoT（baseline 0）和 ReAct Agent（**baseline 1**），测准确率和平均工具调用次数。
 - [x] **Day 21**：读 DeepSeekMath 4.1（公式 1–4），推清组内 advantage `(r−mean)/std`、baseline 为什么与动作无关即可无偏、无梯度组（std=0）、KL 进 loss 与进 reward 的梯度区别、k1 与 k3（k3 恒非负，`low_var_kl`）。练习代码 `learn/day21_grpo/grpo_math.py`（四个函数）+ 6 个性质测试；踩坑：`Sequence` 不能做减法、`math.isclose(std, 0)` 判不了极小的 std。笔记见 `notes/day21.md`。
-- [ ] **Day 22**：读 verl 的 GSM8K GRPO 示例：数据格式、reward 函数接口、rollout 流程，以及关键超参（组大小、学习率、KL 系数、最大长度）。
+- [x] **Day 22**：读 verl v0.9.1 的 GSM8K GRPO 示例：数据 parquet 的 5 个字段（`extra_info.index` 是同题分组的 key）、reward 只落在最后一个 token（`naive.py:153`）、`compute_grpo_outcome_advantage`（`core_algos.py:267`，含 epsilon 与 G=1 特判）、超参（n=5 / train_batch 512 prompt / mini_batch 256 prompt×n / kl_loss_coef 0.001 / loss_agg_mode=token-mean）。顺带搞清 Dr. GRPO 的两个偏差：长度偏差（序列内除以 |o_i|，verl 默认已修）和难度偏差（二值 reward 下 std∈[0.33,0.5]，最多 1.5 倍）。笔记见 `notes/day22.md`。
 - [ ] **Day 23**：数据预处理（GSM8K train + MATH 训练集子集 → parquet）；把 Day 16 的判分接成 verl 的 reward 函数，加上格式奖励；本地单元测试。
 - [ ] **Day 24 [周末]**：纯推理 GRPO（不带工具）：先冒烟测试几十步，确认显存和日志正常，再启动正式训练，设置好跑完自动评测、关机。
 - [ ] **Day 25**：看训练曲线（reward、回答长度、KL、熵），评测各个 checkpoint，填结果表。这是 **baseline 2：纯推理 RL**。
