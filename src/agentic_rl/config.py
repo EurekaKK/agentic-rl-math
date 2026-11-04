@@ -25,7 +25,9 @@ RESULTS_DIR = Path(os.environ.get("AGENTIC_RL_RESULTS_DIR", "results"))
 TEMPERATURE = 0.7
 TOP_P = 0.8
 TOP_K = 20
-MAX_PROMPT_TOKENS = 512
+# 512 不够：用 Qwen3 的 tokenizer 实测，训练集 MATH 最长 prompt 627 token
+# （GSM8K 最长 252）。640 覆盖全部训练样本，训练时不会被截断题面。
+MAX_PROMPT_TOKENS = 640
 MAX_RESPONSE_TOKENS = 1024
 
 # 工具沙箱预算：Day 19 的 ReAct 和 Day 29 的 verl 工具共用同一套值。
