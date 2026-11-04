@@ -108,6 +108,8 @@ score = 1.0 * 答对 + 0.1 * 格式对
 ## 明天
 
 Day 24 是周末任务：开 2×4090（64GB 内存），装 verl、传 parquet、冒烟几十步，
-确认显存和日志正常后启动纯推理 GRPO。今天最后要确认的三件事已经就绪：
-数据格式、reward 接口、hyperparameter 起点（n=8、train_batch=64、mini_batch=32，
-按显存再调）。
+确认显存和日志正常后启动纯推理 GRPO。
+
+启动配置已经写好：`configs/grpo_reasoning_qwen3_1_7b.sh`，里面固定了今天定下的全部值
+（n=8、train_batch=64、mini_batch=32、640/1024、KL 进 loss + low_var_kl、reward 路径），
+只留 `STEPS` 等冒烟后按预算填。配置项的准确名字核对过 v0.9.1 的 `_generated_ppo_trainer.yaml`。
