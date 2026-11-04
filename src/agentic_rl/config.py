@@ -36,6 +36,11 @@ SANDBOX_MEMORY_MB = 1024  # RLIMIT_AS，只在 Linux 生效（macOS 不支持，
 # 4 轮 × 约 300 token 的工具输出，要能塞进 rollout 的 max_model_len（Day 29 定 4096）。
 MAX_TOOL_OUTPUT_CHARS = 1200
 
+# 奖励权重：答对是主体，格式只做一点点 shaping。
+# 格式分必须远小于 1.0，否则模型会学会“只写 \\boxed{}、不解题”（Day 34 的 reward hacking 观察项）。
+REWARD_CORRECT_WEIGHT = 1.0
+REWARD_FORMAT_WEIGHT = 0.1
+
 # Qwen3 的混合思考模式。主实验关闭 thinking：
 # 1) 和 Qwen2.5 风格的 CoT baseline 可比；
 # 2) 1.7B 级模型的 thinking 很容易写满 1024 token；

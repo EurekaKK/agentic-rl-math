@@ -55,7 +55,7 @@
 - [ ] **Day 20 [周末]**：云端初始化：开实例，装 verl 环境（优先用官方镜像），模型和数据（GSM8K test + MATH-500 评测集、GSM8K train + MATH-lighteval train 训练集）下载到数据盘，写好跑完自动关机的脚本；评测 zero-shot CoT（baseline 0）和 ReAct Agent（**baseline 1**），测准确率和平均工具调用次数。
 - [x] **Day 21**：读 DeepSeekMath 4.1（公式 1–4），推清组内 advantage `(r−mean)/std`、baseline 为什么与动作无关即可无偏、无梯度组（std=0）、KL 进 loss 与进 reward 的梯度区别、k1 与 k3（k3 恒非负，`low_var_kl`）。练习代码 `learn/day21_grpo/grpo_math.py`（四个函数）+ 6 个性质测试；踩坑：`Sequence` 不能做减法、`math.isclose(std, 0)` 判不了极小的 std。笔记见 `notes/day21.md`。
 - [x] **Day 22**：读 verl v0.9.1 的 GSM8K GRPO 示例：数据 parquet 的 5 个字段（`extra_info.index` 是同题分组的 key）、reward 只落在最后一个 token（`naive.py:153`）、`compute_grpo_outcome_advantage`（`core_algos.py:267`，含 epsilon 与 G=1 特判）、超参（n=5 / train_batch 512 prompt / mini_batch 256 prompt×n / kl_loss_coef 0.001 / loss_agg_mode=token-mean）。顺带搞清 Dr. GRPO 的两个偏差：长度偏差（序列内除以 |o_i|，verl 默认已修）和难度偏差（二值 reward 下 std∈[0.33,0.5]，最多 1.5 倍）。笔记见 `notes/day22.md`。
-- [ ] **Day 23**：数据预处理（GSM8K train + MATH 训练集子集 → parquet）；把 Day 16 的判分接成 verl 的 reward 函数，加上格式奖励；本地单元测试。
+- [x] **Day 23**：数据预处理 + verl reward：`data/math_datasets.py` 把 GSM8K train（7473 条）和 MATH-lighteval train（7436 条，solution 里抽不出 boxed 的 64 条丢掉）转成 verl parquet，`extra_info.index` 连续唯一；`rewards/verl_reward.py` 接 Day 16 判分，`score = 1.0×答对 + 0.1×格式`，歧义直接 0，返回 dict 记 acc/format；格式分只看合法 `\boxed{}`。踩坑：MATH-lighteval 没有 answer 字段、`datasets` 库访问镜像 API 不通（改成直接下载 parquet）。12 个新测试。笔记见 `notes/day23.md`。
 - [ ] **Day 24 [周末]**：纯推理 GRPO（不带工具）：先冒烟测试几十步，确认显存和日志正常，再启动正式训练，设置好跑完自动评测、关机。
 - [ ] **Day 25**：看训练曲线（reward、回答长度、KL、熵），评测各个 checkpoint，填结果表。这是 **baseline 2：纯推理 RL**。
 - [ ] **Day 26**：拒绝采样脚本：用基座模型对训练题多次采样，保留答对的推理轨迹，整理成 SFT 数据。
