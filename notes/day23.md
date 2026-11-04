@@ -99,7 +99,9 @@ score = 1.0 * 答对 + 0.1 * 格式对
 
 - 云端还没生成 parquet、也没跑过 verl（Day 24 冒烟）；
 - 训练用的 model 路径、`data.train_files` 等配置还没写进启动脚本；
-- MATH 只取了全部 7436 条（`--limit` 留着，Day 24 看 step time 再决定要不要截到 3000 条）；
+- 训练数据**用全量**（GSM8K 7473 + MATH 7436）：截小数据不会省每步的钱，只会让同一个 epoch
+  更短、同一批题被重复更多次，所以不截（Day 23 决定）；
+- 训练成本用**总步数**控制：Day 24 冒烟测出 step time 后，按预算倒推 `total_training_steps`；
 - 工具版的 prompt/reward（Day 30）复用这套结构，只换 system prompt 和 reward 里的
   “工具调用”项。
 
