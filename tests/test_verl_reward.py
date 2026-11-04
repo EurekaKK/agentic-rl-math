@@ -63,3 +63,14 @@ def test_data_source_routes_to_math():
     result = compute_score("DigitalLearningGmbH/MATH-lighteval", "答案 1/2", r"\frac{1}{2}")
     # math 抽取器先找 boxed，没有就退回最后一个数字 → "2"，判错
     assert result["acc"] == 0.0
+
+
+def test_matches_verl_call_signature():
+    """verl 的 NaiveRewardManager 用关键字参数调用（naive.py:130），参数名必须对得上。"""
+    result = compute_score(
+        data_source="openai/gsm8k",
+        solution_str=r"答案是 \boxed{18}",
+        ground_truth="18",
+        extra_info={"index": 0},
+    )
+    assert result["score"] == pytest.approx(REWARD_CORRECT_WEIGHT + REWARD_FORMAT_WEIGHT)
