@@ -7,9 +7,14 @@ __pycache__/
 .pytest_cache/
 
 # 大文件不进仓库：数据集、权重、日志放服务器对应目录
-results/
-data/
-checkpoints/
+# 只忽略仓库根目录下的数据/结果目录；不要用 ``data/``，那会连
+# src/agentic_rl/data/ 这个包一起忽略（Day 23 踩到）。
+/results/
+/data/
+# Day 2 的 MNIST 下载目录（63MB），留在本地
+/learn/day02_pytorch/data/
+/learn/day03_gpt/data/
+/checkpoints/
 outputs/
 runs/
 wandb/
