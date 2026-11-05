@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT=${ROOT:-/root}
-VENV=${VENV:-${ROOT}/venv}
+VENV=${VENV:-${ROOT}/verl/.venv}
 REPO=${REPO:-${ROOT}/agentic_rl}
 MODEL=${MODEL:-${ROOT}/data/models/Qwen3-1.7B}
 DATA_DIR=${DATA_DIR:-${ROOT}/data/processed}
@@ -24,7 +24,7 @@ MAX_STEPS=${MAX_STEPS:-1000}
 mkdir -p "${LOGDIR}" "${OUT_DIR}"
 cd "${REPO}"
 
-export MODEL DATA_DIR OUT_DIR NGPU=${NGPU:-1}
+export MODEL DATA_DIR OUT_DIR NGPU=${NGPU:-1} PYTHON=${VENV}/bin/python
 TRAIN="bash configs/grpo_reasoning_qwen3_1_7b.sh"
 
 echo "==================== GRPO $(date '+%T') ===================="

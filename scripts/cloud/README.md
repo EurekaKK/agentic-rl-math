@@ -52,8 +52,8 @@ bash /root/agentic_rl/scripts/cloud/session.sh
 
 ## 还没在真机验证过的地方
 
-- `setup.sh` 里 verl 的依赖清单（`--no-deps` + 手工补 ray/hydra/tensordict 等），
-  冒烟报错就按缺的补；
+- `setup.sh` 用 verl 的 `uv sync --extra vllm --extra fsdp`（锁文件决定 torch 2.11 + vLLM 0.24），
+  我们的评测代码和训练共用一个 venv；如果 `uv sync` 在真机上失败，再退回手工装；
 - `custom_reward_function.path` 在 v0.9.1 是**顶层键**（不是 `reward.` 下面），
   已按 `_generated_ppo_trainer.yaml` 核对；
 - `+data.apply_chat_template_kwargs.enable_thinking=false` 是否被 rollout 侧沿用

@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT=${ROOT:-/root}
-VENV=${VENV:-${ROOT}/venv}
+VENV=${VENV:-${ROOT}/verl/.venv}
 REPO=${REPO:-${ROOT}/agentic_rl}
 MODEL=${MODEL:-${ROOT}/data/models/Qwen3-1.7B}
 DATASETS=${DATASETS:-${ROOT}/data/datasets}
