@@ -1,0 +1,60 @@
+# 云端会话脚本
+
+一次 **16 小时** 的 A100 会话（¥8/h × 16 = ¥128，磁盘 200GB 保留另计 ≈ ¥2.88/天）里，
+把 Day 20 的 baseline 和 Day 24 的 GRPO 一次做完。
+
+## 用法
+
+```bash
+# 本地：代码同步到实例（tar 或 rsync，仓库里的 data/ checkpoints/ 不传）
+tar -czf /tmp/repo.tgz --exclude=.venv --exclude=.git --exclude=data \
+    --exclude=checkpoints --exclude=results --exclude=third_party .
+scp -P <port> /tmp/repo.tgz root@<host>:/root/
+ssh -p <port> root@<host> 'mkdir -p /root/agentic_rl && tar -xzf /root/repo.tgz -C /root/agentic_rl'
+
+# 实例上：一条命令跑完整个会话
+bash /root/agentic_rl/scripts/cloud/session.sh
+```
+
+`session.sh` 依次调用三个脚本：
+
+| 脚本 | 阶段 | 时间 |
+|---|---|---|
+| `setup.sh` | 检查 GPU/内存、装工具、venv + vLLM + verl、模型、数据 | 5–40 分钟（盘保留时很快） |
+| `baselines.sh` | baseline 0（GSM8K 全量 + MATH-500）、baseline 1（先 20 题验调用率） | 约 50 分钟 |
+| `train.sh` | GRPO 冒烟 20 步 → 按实测 step time 算步数 → tmux 正式训练 + 看门狗 | 约 14 小时 |
+
+## 时间表（16h）
+
+```text
+0:00–0:10  环境检查（数据盘保留的话，venv/模型/数据都在，只要验一下）
+0:10–0:45  baseline 0
+0:45–1:10  baseline 1（20 题验调用率；为 0 会主动停，不烧全量）
+1:10–1:50  GRPO 冒烟 20 步，测 step time
+1:50–15:15 正式训练，步数 = (HOURS×60 − 45) / step_time
+15:15–16:00 收尾：拉结果、确认 checkpoint
+```
+
+## 三个重要约定
+
+1. **脚本里没有 shutdown**：实例按时长预付，关机不退钱，关机也省不了。块到期平台会自动释放。
+2. **崩了不关机、续跑**：训练在 tmux 里，看门狗每 60 秒检查，进程挂了用 `resume_mode=auto`
+   从最近的 checkpoint 接着跑，最多 3 次；出现 NaN 就停下等人。
+3. **磁盘保留、结果不丢**：`save_freq=50`、`max_actor_ckpt_to_keep=2`，盘上始终只有最近两个
+   checkpoint（约 7GB）；结果 jsonl 很小，本地每次拉走。
+
+## 本地要做的
+
+- 训练启动后：每隔一段时间 `scp` 拉 `/root/results/*.jsonl`；
+- 会话结束后：确认 `/root/checkpoints/grpo_reasoning/` 下有 `global_step_*` 和 `latest_ckpt`，
+  下次开机 `resume_mode=auto` 会自己找到它；
+- 结果写进 `PLAN.md` 的结果表。
+
+## 还没在真机验证过的地方
+
+- `setup.sh` 里 verl 的依赖清单（`--no-deps` + 手工补 ray/hydra/tensordict 等），
+  冒烟报错就按缺的补；
+- `custom_reward_function.path` 在 v0.9.1 是**顶层键**（不是 `reward.` 下面），
+  已按 `_generated_ppo_trainer.yaml` 核对；
+- `+data.apply_chat_template_kwargs.enable_thinking=false` 是否被 rollout 侧沿用
+  （如果日志里出现 `<think>`，说明只作用在数据集侧，需要在 rollout 配置里再传一次）。

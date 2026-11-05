@@ -70,6 +70,8 @@ python3 -m verl.trainer.main_ppo \
   trainer.experiment_name="${EXPERIMENT}" \
   trainer.default_local_dir="${OUT_DIR}" \
   trainer.save_freq=50 \
+  trainer.max_actor_ckpt_to_keep=2 \
+  trainer.resume_mode=auto \
   trainer.test_freq=-1 \
   trainer.val_before_train=false \
   trainer.logger='["console"]'
