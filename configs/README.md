@@ -14,7 +14,7 @@
 - 模型 ID、数据路径、输出目录都用环境变量（`MODEL` / `DATA_DIR` / `OUT_DIR`）覆盖；
 - 每个实验固定随机种子、数据版本、git commit，结果表里能追溯；
 - 正式训练前先跑 `STEPS=20` 的冒烟，确认显存、日志、reward、mask 都对；
-- 训练结束自动评测、拉结果、关机（脚本层面另写，Day 24 补）。
+- **不要写 shutdown**：实例按时长预付，关机不退钱；跑完把结果拉回本地即可（脚本见 `scripts/cloud/README.md`）。
 
 ## Day 24 的两次调用
 
@@ -22,9 +22,11 @@
 # 1. 冒烟：只跑 20 步，看显存和日志
 STEPS=20 bash configs/grpo_reasoning_qwen3_1_7b.sh 2>&1 | tee /root/logs/grpo_smoke.log
 
-# 2. 正式：按预算倒推 STEPS（冒烟测出 step time 后再定）
-STEPS=300 bash configs/grpo_reasoning_qwen3_1_7b.sh 2>&1 | tee /root/logs/grpo_run.log
+# 2. 正式：步数按实测 step time 自动算（16h 块里约 380 步）
+bash scripts/cloud/session.sh
 ```
+
+完整流程（setup → baselines → 冒烟 → 训练）、时间表和踩坑清单见 `scripts/cloud/README.md`。
 
 ## 预算倒推
 
