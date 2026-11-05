@@ -28,7 +28,7 @@ export PYTHONUNBUFFERED=1
 # 多卡 FSDP/TP 走 PCIe（4090 无 NVLink），关掉 P2P 更稳
 export NCCL_P2P_DISABLE=${NCCL_P2P_DISABLE:-1}
 
-python3 -m verl.trainer.main_ppo \
+${PYTHON:-python3} -m verl.trainer.main_ppo \
   algorithm.adv_estimator=grpo \
   algorithm.norm_adv_by_std_in_grpo=true \
   algorithm.use_kl_in_reward=false \
