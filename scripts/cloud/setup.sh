@@ -12,7 +12,7 @@ ROOT=${ROOT:-/root}
 MODEL=${MODEL:-${ROOT}/data/models/Qwen3-1.7B}
 DATA=${DATA:-${ROOT}/data/processed}
 REPO=${REPO:-${ROOT}/agentic_rl}
-VENV=${VENV:-${ROOT}/venv}
+VENV=${VENV:-${ROOT}/verl/.venv}
 LOG=${ROOT}/logs/setup.log
 mkdir -p "${ROOT}/logs" "${ROOT}/data/datasets" "${DATA}"
 exec > >(tee -a "${LOG}") 2>&1
@@ -35,37 +35,36 @@ for cmd in curl git tmux aria2c ninja; do
   }
 done
 
-echo "== Python 环境 =="
-if [ ! -x "${VENV}/bin/python" ]; then
-  python3 -m venv "${VENV}"
+echo "== Python 环境（verl 的锁文件说了算）=="
+# 不自己先装 torch/vllm：verl v0.9.1 锁的是 torch 2.11 + vLLM 0.24（cu130），
+# 拿 0.32 去跑它的 vLLM worker 属于「不支持的组合」，训练阶段崩起来比多下几 GB 更贵。
+# 我们的评测脚本只用 vLLM 的 LLM.generate 和 transformers 的 chat template，
+# 0.24 上一样能跑，所以 baselines 和训练共用一个环境。
+if ! command -v uv >/dev/null; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh || true
+  export PATH="${HOME}/.local/bin:${PATH}"
 fi
-if ! "${VENV}/bin/python" -c "import vllm" >/dev/null 2>&1; then
-  "${VENV}/bin/pip" install -q -i https://mirrors.aliyun.com/pypi/simple/ uv
-  "${VENV}/bin/uv" pip install --python "${VENV}/bin/python" \
-    -i https://mirrors.aliyun.com/pypi/simple/ vllm sympy pyarrow
+if ! command -v uv >/dev/null; then   # astral 装不上就退回 pip
+  pip3 install -q -i https://mirrors.aliyun.com/pypi/simple/ uv
+  export PATH="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):${PATH}"
 fi
-"${VENV}/bin/python" - <<'PY'
-import torch, vllm
+if [ ! -d "${ROOT}/verl/.git" ]; then
+  git clone -q --depth 1 --branch v0.9.1 https://github.com/verl-project/verl.git "${ROOT}/verl"
+fi
+cd "${ROOT}/verl"
+export UV_INDEX_URL=${UV_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+# 第一次会下载 ~8GB 依赖，盘保留之后重跑是秒过
+uv sync --extra vllm --extra fsdp
+# 我们自己代码的依赖（verl 的锁里没有）：判分要 sympy，parquet 要 pyarrow
+uv pip install --python "${VENV}/bin/python" sympy pyarrow
+
+echo "== 环境自检 =="
+"${VENV}/bin/python" - <<'PY2'
+import torch, vllm, sympy, pyarrow, verl
 print(f"torch {torch.__version__} cuda={torch.version.cuda} available={torch.cuda.is_available()}")
 print(f"vllm {vllm.__version__}")
 assert torch.cuda.is_available(), "torch 看不到 GPU"
-PY
-
-echo "== verl =="
-if ! "${VENV}/bin/python" -c "import verl" >/dev/null 2>&1; then
-  if [ ! -d "${ROOT}/verl/.git" ]; then
-    git clone -q --depth 1 --branch v0.9.1 https://github.com/verl-project/verl.git "${ROOT}/verl"
-  fi
-  # verl 的 pyproject 会拉 torch/vllm 的固定版本，和我们已装的可能冲突；
-  # 先用 --no-deps 装本体，再单独补运行期依赖，缺什么冒烟时补什么。
-  "${VENV}/bin/uv" pip install --python "${VENV}/bin/python" --no-deps -e "${ROOT}/verl"
-  "${VENV}/bin/uv" pip install --python "${VENV}/bin/python" \
-    -i https://mirrors.aliyun.com/pypi/simple/ \
-    "ray[default]" hydra-core tensordict codetiming dill pandas peft torchdata \
-    pylatexenc accelerate
-fi
-"${VENV}/bin/python" -c "import verl, ray; print('verl import ok')" 2>/dev/null || \
-  echo "!! verl 还 import 不了，冒烟时按报错补依赖"
+PY2
 
 echo "== 模型 =="
 if [ ! -f "${MODEL}/model.safetensors.index.json" ]; then
