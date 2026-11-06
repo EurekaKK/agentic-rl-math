@@ -23,6 +23,7 @@ bash /root/agentic_rl/scripts/cloud/session.sh
 | `setup.sh` | 检查 GPU/内存、装工具、venv + vLLM + verl、模型、数据 | 5–40 分钟（盘保留时很快） |
 | `baselines.sh` | baseline 0（GSM8K 全量 + MATH-500）、baseline 1（先 20 题验调用率） | 约 50 分钟 |
 | `train.sh` | GRPO 冒烟 20 步 → 按实测 step time 算步数 → tmux 正式训练 + 看门狗 | 约 14 小时 |
+| `eval_sweep.sh` | 训练结束后自动跑：每个 checkpoint 评 200 题 → `sweep.csv`；最后一个 checkpoint 跑全量 | 约 40 分钟 |
 
 ## 时间表（16h）
 
@@ -31,9 +32,13 @@ bash /root/agentic_rl/scripts/cloud/session.sh
 0:10–0:45  baseline 0
 0:45–1:10  baseline 1（20 题验调用率；为 0 会主动停，不烧全量）
 1:10–1:50  GRPO 冒烟 20 步，测 step time
-1:50–15:15 正式训练，步数 = (HOURS×60 − 45) / step_time
-15:15–16:00 收尾：拉结果、确认 checkpoint
+1:50–15:00 正式训练，步数 = (HOURS×60 − 45) / step_time
+15:00–15:40 自动 sweep：每个 checkpoint 在 GSM8K 前 200 题上评一次
+15:40–16:00 最后一个 checkpoint 跑全量 GSM8K + MATH-500
 ```
+
+收尾作业在 tmux `finish` 里等训练结束（`while tmux has-session -t grpo`），断线也会执行；
+跑完会 touch `/root/logs/finish.done`。
 
 ## 三个重要约定
 
@@ -46,6 +51,7 @@ bash /root/agentic_rl/scripts/cloud/session.sh
 ## 本地要做的
 
 - 训练启动后：每隔一段时间 `scp` 拉 `/root/results/*.jsonl`；
+- 训练结束后：拉 `/root/results/sweep.csv`（准确率 vs 步数）、`final_gsm8k.jsonl`、`final_math.jsonl`；
 - 会话结束后：确认 `/root/checkpoints/grpo_reasoning/` 下有 `global_step_*` 和 `latest_ckpt`，
   下次开机 `resume_mode=auto` 会自己找到它；
 - 结果写进 `PLAN.md` 的结果表。
