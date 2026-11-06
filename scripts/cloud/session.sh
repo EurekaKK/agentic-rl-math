@@ -15,13 +15,15 @@
 set -euo pipefail
 
 ROOT=${ROOT:-/root}
-BLOCK_HOURS=${BLOCK_HOURS:-16}
+BLOCK_HOURS=${BLOCK_HOURS:-24}
 LOG=${ROOT}/logs/session.log
 mkdir -p "${ROOT}/logs"
 exec > >(tee -a "${LOG}") 2>&1
 
 START=$(date +%s)
-remaining_min() { echo $(( BLOCK_HOURS * 60 - ($(date +%s) - START) / 60 )); }
+# BLOCK_HOURS 可能是小数（22.5），bash 整数算术不接受，先换算成整分钟
+BLOCK_MIN=$(awk -v h="${BLOCK_HOURS}" 'BEGIN{printf "%d", h*60}')
+remaining_min() { echo $(( BLOCK_MIN - ($(date +%s) - START) / 60 )); }
 
 echo "==================== 会话开始 $(date '+%F %T')，预算 ${BLOCK_HOURS}h ===================="
 
@@ -38,7 +40,7 @@ if awk -v h="${HOURS}" 'BEGIN{exit !(h < 1)}'; then
 fi
 
 echo "---- 阶段 3/3：GRPO（留给训练 ${HOURS}h）----"
-HOURS="${HOURS}" bash "${ROOT}/agentic_rl/scripts/cloud/train.sh"
+HOURS="${HOURS}" MAX_STEPS=${MAX_STEPS:-466} bash "${ROOT}/agentic_rl/scripts/cloud/train.sh"
 
 # 训练结束后自动跑 checkpoint sweep（作业在 tmux 里，断线也会执行）
 tmux kill-session -t finish 2>/dev/null || true
