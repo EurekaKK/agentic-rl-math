@@ -33,7 +33,13 @@ echo "==================== GRPO $(date '+%T') ===================="
 echo "== 冒烟 ${SMOKE_STEPS} 步 =="
 SMOKE_LOG="${LOGDIR}/grpo_smoke.log"
 START=$(date +%s)
-STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1
+STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1 || true
+if grep -qiE "out of memory|MemoryError|Killed" "${SMOKE_LOG}"; then
+  echo "!! 冒烟 OOM，降档重试（batch 64→32，mini 32→16，rollout 显存 0.4→0.35）"
+  TRAIN_BS=32 MINI_BS=16 MICRO_BS=1 ROLLOUT_GPU_MEM=0.35 \
+    STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1 || true
+  export TRAIN_BS=32 MINI_BS=16 MICRO_BS=1 ROLLOUT_GPU_MEM=0.35
+fi
 ELAPSED=$(( $(date +%s) - START ))
 STEP_MIN=$(awk -v e="${ELAPSED}" -v s="${SMOKE_STEPS}" 'BEGIN{printf "%.2f", e/60/s}')
 echo "冒烟完成：${ELAPSED}s / ${SMOKE_STEPS} 步 → ${STEP_MIN} 分钟/步"
