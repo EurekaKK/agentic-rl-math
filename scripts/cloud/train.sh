@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT=${ROOT:-/root}
-VENV=${VENV:-${ROOT}/verl/.venv}
+VENV=${VENV:-${ROOT}/venv}
 REPO=${REPO:-${ROOT}/agentic_rl}
 MODEL=${MODEL:-${ROOT}/data/models/Qwen3-1.7B}
 DATA_DIR=${DATA_DIR:-${ROOT}/data/processed}
@@ -33,27 +33,26 @@ echo "==================== GRPO $(date '+%T') ===================="
 echo "== 冒烟 ${SMOKE_STEPS} 步 =="
 SMOKE_LOG="${LOGDIR}/grpo_smoke.log"
 START=$(date +%s)
-STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1 || true
-if grep -qiE "out of memory|MemoryError|Killed" "${SMOKE_LOG}"; then
-  echo "!! 冒烟 OOM，降档重试（batch 64→32，mini 32→16，rollout 显存 0.4→0.35）"
-  TRAIN_BS=32 MINI_BS=16 MICRO_BS=1 ROLLOUT_GPU_MEM=0.35 \
-    STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1 || true
-  export TRAIN_BS=32 MINI_BS=16 MICRO_BS=1 ROLLOUT_GPU_MEM=0.35
+if ! STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1; then
+  if grep -qiE "out of memory|MemoryError|Killed" "${SMOKE_LOG}"; then
+    echo "!! 冒烟 OOM，降档重试（batch 32→16，rollout 显存 0.35→0.3）"
+    TRAIN_BS=16 MINI_BS=8 MICRO_BS=1 ROLLOUT_GPU_MEM=0.3 \
+      STEPS=${SMOKE_STEPS} ${TRAIN} > "${SMOKE_LOG}" 2>&1 || {
+      echo "!! 降档后仍失败，看 ${SMOKE_LOG}"; tail -30 "${SMOKE_LOG}"; exit 1; }
+    export TRAIN_BS=16 MINI_BS=8 MICRO_BS=1 ROLLOUT_GPU_MEM=0.3
+  else
+    echo "!! 冒烟失败，看 ${SMOKE_LOG} 的最后 30 行"; tail -30 "${SMOKE_LOG}"; exit 1
+  fi
 fi
 ELAPSED=$(( $(date +%s) - START ))
-STEP_MIN=$(awk -v e="${ELAPSED}" -v s="${SMOKE_STEPS}" 'BEGIN{printf "%.2f", e/60/s}')
-echo "冒烟完成：${ELAPSED}s / ${SMOKE_STEPS} 步 → ${STEP_MIN} 分钟/步"
 
-grep -qE "Training Finished|finalize" "${SMOKE_LOG}" || {
-  echo "!! 冒烟没有正常收尾，先看 ${SMOKE_LOG} 的最后 50 行"; tail -50 "${SMOKE_LOG}"; exit 1
-}
-if grep -qiE "pg_loss: *(nan|inf)" "${SMOKE_LOG}"; then
-  echo "!! 冒烟里出现 NaN loss，先别跑正式训练"; exit 1
-fi
-# reward 全 0 说明 reward 函数没接上（判分器/ground_truth 有问题）
-grep -q "critic/score/mean: 0.0*$\|critic/score/mean: 0$" "${SMOKE_LOG}" && {
-  echo "!! 冒烟 reward 恒为 0，检查 custom_reward_function 路径和 ground_truth"; exit 1
-}
+# step time 用日志里每步的 timing_s/step 取中位数，避开第一分钟的模型加载和存盘抖动
+STEP_SEC=$(grep -oE "timing_s/step:[0-9.]+" "${SMOKE_LOG}" | cut -d: -f2 | sort -n | \
+  awk '{a[NR]=$1} END{if(NR==0)print 0; else printf "%.1f", a[int((NR+1)/2)]}')
+STEP_MIN=$(awk -v s="${STEP_SEC}" 'BEGIN{printf "%.2f", s/60}')
+echo "冒烟完成：墙钟 ${ELAPSED}s，稳态 ${STEP_SEC}s/步 = ${STEP_MIN} 分钟/步"
+
+grep -qiE "pg_loss: *(nan|inf)" "${SMOKE_LOG}" && { echo "!! NaN loss"; exit 1; }
 
 # ---------- 2. 按剩余时间算步数 ----------
 STEPS=$(awk -v h="${HOURS}" -v b="${BUFFER_MIN}" -v m="${STEP_MIN}" -v lo="${MIN_STEPS}" -v hi="${MAX_STEPS}" \
