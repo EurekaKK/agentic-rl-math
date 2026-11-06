@@ -56,6 +56,12 @@ bash /root/agentic_rl/scripts/cloud/session.sh
   下次开机 `resume_mode=auto` 会自己找到它；
 - 结果写进 `PLAN.md` 的结果表。
 
+## 内存规格
+
+智星云 CPU/内存只有 8核16G、8核24G、16核32G、**16核48G** 四档，没有 64GB。
+verl 示例的 64GB 是 8 卡 + batch 512 的场景；我们单卡 1.7B + batch 64 先试 16核/48G，
+冒烟时看 `free -g` 和进程 RSS，OOM 就把 `TRAIN_BS` 降到 32（`train.sh` 会自动重试一次）。
+
 ## 还没在真机验证过的地方
 
 - `setup.sh` 用 verl 的 `uv sync --extra vllm --extra fsdp`（锁文件决定 torch 2.11 + vLLM 0.24），

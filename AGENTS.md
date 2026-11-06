@@ -47,7 +47,7 @@ configs/         实验配置
 - **并行**：训练用 FSDP=2（参数/梯度/优化器状态切分），rollout 用 vLLM TP=2，`gpu_memory_utilization≈0.4`，开梯度检查点
 - **单卡备选**：A100 80GB ¥8.0/时（智星云）、A800 80GB ¥8.20/时（共绩）；单张 48G 需 `param_offload`/`optimizer_offload`
 - **存储**：云主机数据盘；本地盘无冗余，checkpoint/结果要备份到共享存储或拉回本地；保存镜像一般只含系统盘。智星云云主机可扩数据盘并自动挂到 `/data`；没有独立数据盘时，根盘 196GB 够用，但 checkpoint 必须备份
-- **内存**：GRPO 实例至少 **16 vCPU / 64GB RAM**；8 vCPU/15GB 只够推理、评测和小测试，不要用来跑全参 GRPO
+- **内存**：智星云最高只有 **16 核 / 48GB**（8核16G、8核24G、16核32G、16核48G），没有 64GB 档。verl 示例要 64GB 是因为它跑 8 卡、batch 512；单卡 1.7B 用 16核/48G，冒烟时看 RSS，必要时 batch 64→32、dataloader workers 8→2。8核/16G 只够推理、评测和小测试
 - **镜像**：优先 PyTorch 2.x + CUDA 12.4 镜像；裸 Ubuntu 要自己装 Python/torch/tmux/uv，且当前驱动 550 只对应 CUDA 12.4，不要直接装 cu128
 - **预算**：墙钟 50 小时 = 100 卡时，约 ¥240–330（含存储），上限 ¥450；多卡效率按实际 step time 重算
 - **多卡注意**：4090 无 NVLink，FSDP/TP 走 PCIe；记录 `nvidia-smi topo -m`、NCCL 带宽、1 卡/2 卡 step time；FSDP 分片 checkpoint 评测前要合并成 HF 格式

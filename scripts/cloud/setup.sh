@@ -22,6 +22,10 @@ echo "==================== $(date '+%F %T') setup ===================="
 echo "== 机器 =="
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 free -g | head -2
+MEM_GB=$(free -g | awk '/^Mem:/{print $2}')
+if [ "${MEM_GB}" -lt 40 ]; then
+  echo "!! 只有 ${MEM_GB}GB 内存：智星云最高 16 核/48G，低于 40G 不要跑 GRPO（评测可以）"
+fi
 df -h / | tail -1
 nproc
 
