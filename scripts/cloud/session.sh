@@ -40,6 +40,15 @@ fi
 echo "---- 阶段 3/3：GRPO（留给训练 ${HOURS}h）----"
 HOURS="${HOURS}" bash "${ROOT}/agentic_rl/scripts/cloud/train.sh"
 
+# 训练结束后自动跑 checkpoint sweep（作业在 tmux 里，断线也会执行）
+tmux kill-session -t finish 2>/dev/null || true
+tmux new-session -d -s finish "bash -c '
+  while tmux has-session -t grpo 2>/dev/null; do sleep 120; done
+  bash ${ROOT}/agentic_rl/scripts/cloud/eval_sweep.sh
+  touch ${ROOT}/logs/finish.done
+' > ${ROOT}/logs/finish.log 2>&1"
+
 echo "==================== 会话任务已启动 $(date '+%F %T') ===================="
-echo "训练在 tmux grpo，看门狗在 tmux watchdog；结果在 ${ROOT}/results"
-echo "关 SSH 前记得：本地拉结果 → 确认 checkpoint 在盘上 → 块到期前不用关机（会自动释放）"
+echo "训练在 tmux grpo，看门狗在 tmux watchdog，收尾（sweep）在 tmux finish"
+echo "结果在 ${ROOT}/results，完成后会出现 ${ROOT}/logs/finish.done"
+echo "本地：拉 results/*.jsonl 和 sweep.csv；块到期会自动释放，不用手动关机"
