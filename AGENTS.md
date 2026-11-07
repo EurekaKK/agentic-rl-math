@@ -70,6 +70,19 @@ configs/         实验配置
 - 运行脚本统一设置 `HF_ENDPOINT` 和 `PYTHONUNBUFFERED=1`（否则经过 `tee` 的日志会攒一大段才写）。
 - 启动前看一眼 `nvidia-smi`；长任务一律放 tmux，日志用 `tee` 写到数据盘。
 
+### verl v0.9.1 单卡（A100 80G / 47GB 内存）实测配置（2026-11-07）
+
+- 装法：torch 2.11.0+cu130 + vllm 0.24.0 从阿里云镜像装；verl 用 `--no-deps -e` 装，
+  再补 `orjson`、`transfer_queue`（后者从 `github.com/Ascend/TransferQueue` 装）；
+- 必加：`+actor_rollout_ref.model.override_config.attn_implementation=sdpa`（默认要 FlashAttention2）、
+  `rollout.tensor_model_parallel_size=1`、`actor.use_dynamic_bsz=true`（ref logprob 从 317s 降到 19s）；
+- 内存紧：`RAY_memory_monitor_refresh_ms=0`、`dataloader_num_workers=0`、`train_batch_size=32`；
+- **resume 跑不了**：加载 21GB 的 FSDP checkpoint（含优化器状态）会超出 47GB 内存被系统杀掉，
+  想续跑只能用合并好的 HF 权重重新初始化；
+- checkpoint 是 FSDP 分片，评测前要用 `python -m verl.model_merger merge --backend fsdp
+  --local_dir <ckpt>/actor --target_dir <hf>` 合并（注意是 `actor` 子目录）；
+- LoRA SFT 同理要 `sdpa` 和 `data.ignore_input_ids_mismatch=true`，`torchrun` 要用 venv 里的绝对路径。
+
 ### 禁止事项
 
 - 不要设置全局 Git 身份；在云实例上用 git 时，只在仓库内设置 `git config --local`。
