@@ -50,7 +50,7 @@ ${PYTHON:-python3} -m verl.trainer.main_ppo \
   actor_rollout_ref.model.path="${MODEL}" \
   actor_rollout_ref.model.use_remove_padding=true \
   +actor_rollout_ref.model.override_config.attn_implementation=sdpa \
-  actor_rollout_ref.actor.optim.lr=1e-6 \
+  actor_rollout_ref.actor.optim.lr=${LR:-1e-6} \
   actor_rollout_ref.actor.ppo_mini_batch_size=${MINI_BS} \
   actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=${MICRO_BS} \
   actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=16384 \
@@ -64,6 +64,8 @@ ${PYTHON:-python3} -m verl.trainer.main_ppo \
   actor_rollout_ref.actor.use_torch_compile=false \
   actor_rollout_ref.rollout.name=vllm \
   actor_rollout_ref.rollout.n=8 \
+  actor_rollout_ref.rollout.temperature=${TEMPERATURE:-0.7} \
+  actor_rollout_ref.rollout.top_p=${TOP_P:-0.8} \
   actor_rollout_ref.rollout.tensor_model_parallel_size=${TP:-1} \
   actor_rollout_ref.rollout.gpu_memory_utilization=${ROLLOUT_GPU_MEM:-0.4} \
   actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8 \
