@@ -55,7 +55,7 @@ ${PYTHON:-python3} -m verl.trainer.main_ppo \
   actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=${MICRO_BS} \
   actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=16384 \
   actor_rollout_ref.actor.use_kl_loss=true \
-  actor_rollout_ref.actor.kl_loss_coef=0.001 \
+  actor_rollout_ref.actor.kl_loss_coef=${KL_COEF:-0.001} \
   actor_rollout_ref.actor.kl_loss_type=low_var_kl \
   actor_rollout_ref.actor.loss_agg_mode=token-mean \
   actor_rollout_ref.actor.entropy_coeff=0.0 \
