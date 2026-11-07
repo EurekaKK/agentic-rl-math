@@ -282,7 +282,22 @@ def build() -> None:
   </section>
 
   <section>
-    <h2>五、踩过的九个坑</h2>
+    <h2>五、附：GRPO 模型再跑 ReAct（意外的发现）</h2>
+    <p>把训练好的模型（从没用过工具）放回 prompt Agent 里，和基座对比：</p>
+    <table>
+      <thead><tr><th>模型</th><th>准确率</th><th>工具调用/题</th><th>平均轮数</th></tr></thead>
+      <tbody>
+        <tr><td>base + ReAct</td><td>56.0%（1319 题）</td><td>0.81</td><td>1.80</td></tr>
+        <tr><td><strong>GRPO + ReAct</strong></td><td><strong>76.5%</strong>（200 题）</td><td><strong>0.30</strong></td><td><strong>1.30</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="callout warn"><strong>纯推理 RL 让模型更不愿意用工具</strong>：工具调用从 0.81 次/题掉到 0.30 次/题。
+      它学会了"直接算就够了"，而模型本身变强以后，prompt Agent 的成绩也从 56% 涨到 76.5%。
+      结论：<strong>工具能力不会从纯推理 RL 里自然长出来，必须专门训</strong>——这正是 Day 28 之后要做的事。</div>
+  </section>
+
+  <section>
+    <h2>六、踩过的九个坑</h2>
     <table>
       <thead><tr><th>环节</th><th>问题</th><th>解法</th></tr></thead>
       <tbody>{pitfall_rows}</tbody>
@@ -290,7 +305,7 @@ def build() -> None:
   </section>
 
   <section>
-    <h2>六、产出</h2>
+    <h2>七、产出</h2>
     <table>
       <thead><tr><th>内容</th><th>路径</th><th>说明</th></tr></thead>
       <tbody>{deliverable_rows}</tbody>
@@ -300,7 +315,7 @@ def build() -> None:
   </section>
 
   <section>
-    <h2>七、下一步</h2>
+    <h2>八、下一步</h2>
     <ul>
       <li><strong>Day 27</strong>：LoRA SFT（基线 3），用这批 6228 条拒绝采样数据，约 8 小时 GPU。</li>
       <li><strong>Day 28–31</strong>：读 verl 的多轮工具调用，接 Day 18 的沙箱；重点是 <strong>工具返回的 token 不参与 loss</strong>。</li>
