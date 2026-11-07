@@ -113,3 +113,12 @@ def test_grade_repeated_same_box_is_not_ambiguous():
     result = grade(r"\boxed{6} ... final \boxed{6}", "6", dataset="math")
     assert result.correct
     assert not result.ambiguous
+
+
+def test_tuple_like_answer_does_not_crash():
+    """parse_expr("1, 2") 返回 Tuple 而不是 Expr，不能让它崩（Day 24 踩到）。"""
+    from agentic_rl.rewards.answer import equivalent, normalize_answer
+
+    assert normalize_answer("1, 2").kind == "expression"
+    assert equivalent("1, 2", "3") is False
+    assert equivalent("(1, 2)", "(1, 2)") is True

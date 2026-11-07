@@ -291,7 +291,7 @@ def _safe_parse(text: str) -> sympy.Expr | None:
             return None
 
     try:
-        return parse_expr(
+        expr = parse_expr(
             text,
             local_dict=_LOCAL_DICT,
             global_dict=_GLOBAL_DICT,
@@ -299,6 +299,9 @@ def _safe_parse(text: str) -> sympy.Expr | None:
         )
     except Exception:
         return None
+    # ``parse_expr("1, 2")`` 会返回 sympy 的 Tuple（不是表达式），它没有 .is_number，
+    # 后续比较会 AttributeError（Day 24 拒绝采样时踩到）。非 Expr 一律当解析失败。
+    return expr if isinstance(expr, sympy.Expr) else None
 
 
 def normalize_answer(text: str | None) -> ExtractedAnswer:
