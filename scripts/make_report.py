@@ -28,6 +28,7 @@ METHODS = [
     ("Prompt ReAct", 56.0, None, "baseline 1"),
     ("GRPO 400 步", 82.5, 62.2, "kl_coef=0.001"),
     ("GRPO 续跑 100 步", 83.2, 62.6, "kl_coef=0.01, T=0.7"),
+    ("LoRA SFT（RFT）", 79.3, 59.0, "baseline 3"),
 ]
 SWEEP = [
     ("base", 0, 78.5),
@@ -60,7 +61,8 @@ DELIVERABLES = [
     ("云端会话", "`scripts/cloud/`", "setup / baselines / train / eval_sweep"),
     ("曲线分析", "`scripts/plot_training.py`", "日志 → 6 张曲线 + 前后对比"),
     ("SFT 数据", "`results/day24_grpo/sft_*.jsonl`", "6228 条（GSM8K 3598 + MATH 2630）"),
-    ("笔记", "`notes/day24.md`、`notes/day25.md`", "配置、踩坑、曲线、结论"),
+    ("LoRA SFT", "`configs/sft_lora_qwen3_1_7b.sh`", "baseline 3，45 分钟跑完"),
+    ("笔记", "`notes/day24.md`、`day25.md`、`day27.md`", "配置、踩坑、曲线、结论"),
 ]
 
 
@@ -297,7 +299,28 @@ def build() -> None:
   </section>
 
   <section>
-    <h2>六、踩过的九个坑</h2>
+    <h2>六、附：自采样 SFT 为什么只涨 1 点</h2>
+    <p>把同一批拒绝采样数据（6228 条）拿去做 LoRA SFT（rank 32、2 epoch、45 分钟），结果：</p>
+    <table>
+      <thead><tr><th>评测</th><th>base</th><th>LoRA SFT</th><th>GRPO</th></tr></thead>
+      <tbody>
+        <tr><td>GSM8K test（1319）</td><td>78.2%</td><td><strong>79.3%（+1.1）</strong></td><td>83.2%（+5.0）</td></tr>
+        <tr><td>MATH-500（500）</td><td>58.2%</td><td><strong>59.0%（+0.8）</strong></td><td>62.6%（+4.4）</td></tr>
+      </tbody>
+    </table>
+    <div class="callout"><strong>自采样 SFT 没有逼近 pass@k。</strong>预期是"采样 4 次总能碰到正确答案，学会就该往上走"，
+      实际只涨 1 个点。四个原因：<br>
+      ① 数据用 T=0.9 采样、评测是 greedy，学到的分布比自己的 greedy 还差（每题平均只有 1.8 条正确答案）；<br>
+      ② LoRA rank 32 + 2 epoch，容量和步数都小（GRPO 是全参 400 步）；<br>
+      ③ 6228 条数据窄，没有难度分层；<br>
+      ④ 只迭代了一轮，STaR 类方法要多轮才能见效。
+    </div>
+    <div class="callout warn"><strong>结论：同数据预算下，在线 RL 明显优于离线模仿</strong>（+5.0 vs +1.1）。
+      要突破这个天花板只有两条路：换更强的 teacher 做蒸馏，或者多轮迭代 + 更严格的筛选（短解优先、难度加权）。</div>
+  </section>
+
+  <section>
+    <h2>七、踩过的九个坑</h2>
     <table>
       <thead><tr><th>环节</th><th>问题</th><th>解法</th></tr></thead>
       <tbody>{pitfall_rows}</tbody>
@@ -305,7 +328,7 @@ def build() -> None:
   </section>
 
   <section>
-    <h2>七、产出</h2>
+    <h2>八、产出</h2>
     <table>
       <thead><tr><th>内容</th><th>路径</th><th>说明</th></tr></thead>
       <tbody>{deliverable_rows}</tbody>
@@ -315,7 +338,7 @@ def build() -> None:
   </section>
 
   <section>
-    <h2>八、下一步</h2>
+    <h2>九、下一步</h2>
     <ul>
       <li><strong>Day 27</strong>：LoRA SFT（基线 3），用这批 6228 条拒绝采样数据，约 8 小时 GPU。</li>
       <li><strong>Day 28–31</strong>：读 verl 的多轮工具调用，接 Day 18 的沙箱；重点是 <strong>工具返回的 token 不参与 loss</strong>。</li>

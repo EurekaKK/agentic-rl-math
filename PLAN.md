@@ -58,9 +58,8 @@
 - [x] **Day 23**：数据预处理 + verl reward：`data/math_datasets.py` 把 GSM8K train（7473 条）和 MATH-lighteval train（7436 条，solution 里抽不出 boxed 的 64 条丢掉）转成 verl parquet，`extra_info.index` 连续唯一；`rewards/verl_reward.py` 接 Day 16 判分，`score = 1.0×答对 + 0.1×格式`，歧义直接 0，返回 dict 记 acc/format；格式分只看合法 `\boxed{}`。踩坑：MATH-lighteval 没有 answer 字段、`datasets` 库访问镜像 API 不通（改成直接下载 parquet）。12 个新测试。笔记见 `notes/day23.md`。
 - [x] **Day 24 [周末]**：纯推理 GRPO 上机。24h A100 块，400 步（约 130 s/步，14h03m），n=8、batch 32、lr 1e-6、kl_coef 0.001。**结果**：GSM8K 全量 **78.2% → 82.5%（+4.3）**，MATH-500 **58.2% → 62.2%（+4.0）**；step150 在 200 题子集最高（83.5%）但全量不如 step400，说明小样本评测不可靠。训练 reward 全程走平（0.30→0.32）但 greedy 评测涨 4 点——训练用 T=1.0 采样，reward 不是好指标。踩了 9 个环境坑（见 `notes/day24.md`），其中 ref logprob 靠 dynamic batching 从 317s 降到 19s。收尾产出拒绝采样数据 1429 条（800 题 × 4）。
 - [x] **Day 25**：训练曲线与 checkpoint 评测。曲线脚本 `scripts/plot_training.py`（日志 → 6 张图 + 前后对比）。**发现**：训练 reward 走平（0.30→0.32）但 greedy 评测涨 4 点；熵 0.165→0.045 塌缩、KL 0.0009→0.058 上升；200 题子集与全量结论相反（子集说 step150 最好、全量说 step400 最好）→ **报数只用全量**。**续跑实验**：从 step400 再跑 100 步、`kl_coef` 0.01 + T=0.7，GSM8K **83.2%**、MATH **62.6%**，熵回升到 0.045——`kl_coef=0.01` 能托住探索，训练 reward 也终于和评测口径一致。笔记见 `notes/day25.md`。
-- [ ] **Day 26**：拒绝采样脚本：用基座模型对训练题多次采样，保留答对的推理轨迹，整理成 SFT 数据。
-- [ ] **Day 27 [周末]**：云上采样 + LoRA SFT + 评测。这是 **baseline 3：SFT**。
-
+- [x] **Day 26**：拒绝采样脚本 `scripts/build_sft_data.py` + `data/sft.py`（答对、不截断、同题去重、每题上限）。用基座模型采样：GSM8K 2000 题 × 4 → 3598 条，MATH 1500 题 × 4 → 2630 条，合计 6228 条。踩坑：`parse_expr('1, 2')` 返回 sympy Tuple 导致判分崩，已修并加回归测试。
+- [x] **Day 27 [周末]**：LoRA SFT（baseline 3）。`configs/sft_lora_qwen3_1_7b.sh`，rank 32/alpha 64、lr 1e-4、2 epoch（380 步）、batch 32，45 分钟跑完（6.9 s/步，显存 13.7 GB）。**结果：GSM8K 78.2% → 79.3%（+1.1）、MATH 58.2% → 59.0%（+0.8）**，远低于 GRPO 的 +5.0/+4.4。原因：T=0.9 采样得到的“老师分布”本身弱于 greedy、LoRA 容量小、只训 2 epoch、单轮迭代。笔记见 `notes/day27.md`。
 ## 阶段 3：Agentic RL——多轮工具调用（Day 28–37）
 
 产出：核心结果，即带工具的 RL 和三个 baseline 的对比，以及一组消融实验。
@@ -107,5 +106,5 @@
 | Zero-shot CoT | 78.2% | 58.2% | – | A100 全量评测，MATH 有 123 条截断 |
 | Prompt ReAct Agent | 56.0% | – | 0.81 | baseline 1；比 CoT 低 22 点，工具拖后腿 |
 | 纯推理 GRPO | **83.2%** | **62.6%** | – | baseline 2；400 步 + 续跑 100 步（kl 0.01、T=0.7），相对 base +5.0 / +4.4 |
-| LoRA SFT | | | | baseline 3 |
+| LoRA SFT | 79.3% | 59.0% | – | baseline 3；自采样 RFT，+1.1 / +0.8 |
 | 带工具 GRPO | | | | 主方法 |
