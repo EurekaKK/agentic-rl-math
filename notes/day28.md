@@ -121,3 +121,57 @@ actor_rollout_ref:
 3. `BaseTool` 的 `create` / `execute` / `release` 分别在什么时机被调用？
 4. 如果一次生成里模型给了两个工具调用，verl 怎么处理？`max_parallel_calls` 管什么？
 5. 我们的 `run_python` 要包成 `BaseTool`，`create` 和 `release` 里该做什么？
+
+## 九、读完之后的复述与修正（自己答的）
+
+| 题 | 答案 | 判定 |
+|---|---|---|
+| 四个状态 | pending → generating → processing_tools → terminated；工具处理完回 generating | ✅ |
+| 工具结果 | `role: "tool"`，mask=0 | ✅ |
+| create/execute/release 时机 | 以为是“传给 agent 前 create、agent 释放后 release” | ❌ 修正见下 |
+| 并发 | `asyncio.gather` 并发调用，`max_parallel_calls` 限一轮最多几个 | ✅ |
+| PythonTool 方法 | create 建沙箱、execute 跑代码、release 销毁 | ⚠️ 方向对，细节要补 |
+
+### 修正：`create` / `release` 是每次工具调用都走一遍
+
+`tool_agent_loop.py:472-496`：
+
+```python
+tool = active_tools[tool_name]                        # 工具实例全局一份
+instance_id, _ = await tool.create(create_kwargs=...)  # 每次调用都 create
+tool_execution_response, ... = await tool.execute(instance_id, tool_args, agent_data=agent_data)
+finally:
+    if tool and instance_id:
+        await tool.release(instance_id)                # 同一次调用里就 release
+```
+
+所以生命周期是「工具实例化一次 → 每次调用 create/execute/release」。
+**`release` 不是 rollout 结束，而是每次调用结束**——这决定了有状态工具没法靠 release 收尾。
+
+### 三种终止条件（`tool_agent_loop.py:292-294`）
+
+```python
+len(response_mask) >= response_length          # 长度超限
+assistant_turns >= max_assistant_turns         # 模型说话次数上限
+user_turns >= max_user_turns                   # 工具结果回灌次数上限
+```
+
+## 十、今天的决定：沙箱做成**无状态**
+
+“less is more，相信模型的能力”——每次工具调用起一个干净进程，不保留变量。
+
+这个选择带来的三个约束：
+
+1. **system prompt 必须写清楚**“每次调用是独立进程，变量不会保留”，否则模型会写
+   `x = 5` 再 `print(x)`，直接 NameError；
+2. 工具输出要截断（`max_tool_response_length`，默认我们设 1200 字符），避免一次输出吃掉上下文；
+3. 好处是：`create` 只建临时目录、`release` 删目录、`execute` 直接复用 Day 18 已测过的
+   `run_python()`，不需要维护常驻 REPL，也不会有跨样本状态泄漏。
+
+## 结论：Day 29 要写的东西
+
+- `src/agentic_rl/tools/python_tool.py`：`PythonTool(BaseTool)`，`create` 建临时目录、
+  `execute` 调 `run_python` 并返回 `ToolResponse`、`release` 清理；
+- 工具 schema（OpenAI function 格式）：`{"name": "python", "parameters": {"code": "string"}}`；
+- 单测：正常执行、超时、报错、输出截断、release 后目录消失；
+- 数据侧：`extra_info.tools_kwargs` 带上超时/内存限制。

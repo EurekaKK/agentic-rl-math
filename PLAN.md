@@ -64,7 +64,7 @@
 
 产出：核心结果，即带工具的 RL 和三个 baseline 的对比，以及一组消融实验。
 
-- [ ] **Day 28**：读 verl 多轮 rollout 和工具调用的文档，以及官方多轮工具调用 GSM8K 示例的配置和代码。
+- [x] **Day 28**：读 verl 多轮工具调用：`ToolAgentLoop` 的四状态机（处理完工具回 generating）、工具结果以 `role: tool` 进 messages 且 **mask=0**（`continuous_token.py:393`，工具 token 不进 loss）、`BaseTool` 的 create/execute/release 是**每次调用**都走一遍（不是每轮 rollout）、三种终止条件（长度/assistant_turns/user_turns）。源码拉到 `third_party/verl-read/multiturn/`，提纲 `notes/day28.md`。**决定**：沙箱做无状态（每次调用新进程），靠 prompt 说明；Day 29 直接包 `PythonTool(BaseTool)`。
 - [ ] **Day 29**：把 Day 18 的沙箱接入 verl 的工具接口：工具 schema、返回结果格式、超时和报错处理；本地单元测试。
 - [ ] **Day 30**：工具版数据：system prompt 和工具说明，转成 parquet；奖励函数复用 Day 23 的实现。
 - [ ] **Day 31 [周末]**：冒烟测试：人工检查 rollout 轨迹，**确认工具返回的 token 没有参与 loss 计算**（mask 正确）；没问题就启动正式训练。
