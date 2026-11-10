@@ -62,6 +62,37 @@ bash /root/agentic_rl/scripts/cloud/session.sh
 verl 示例的 64GB 是 8 卡 + batch 512 的场景；我们单卡 1.7B + batch 64 先试 16核/48G，
 冒烟时看 `free -g` 和进程 RSS，OOM 就把 `TRAIN_BS` 降到 32（`train.sh` 会自动重试一次）。
 
+## 其他实验（SFT / 工具 GRPO）
+
+`session.sh` 只覆盖「baseline 0/1 + 纯推理 GRPO」。另外两个实验的完整命令见
+`configs/README.md`，这里只记要点：
+
+```bash
+# baseline 3：LoRA SFT（约 45 分钟）
+python scripts/build_sft_data.py --data /root/data/processed/gsm8k_train.parquet \
+    --model /root/data/models/Qwen3-1.7B --n 4 --limit 2000 --out /root/results/sft_gsm8k_2000.jsonl
+python scripts/build_sft_parquet.py --inputs /root/results/sft_gsm8k_2000.jsonl \
+    --out /root/data/processed/sft_train.parquet
+bash configs/sft_lora_qwen3_1_7b.sh
+
+# 主方法：工具 GRPO（先冒烟 2 步看轨迹和 mask）
+python scripts/build_tool_data.py --dataset all --out-dir /root/data/processed
+STEPS=2 bash configs/grpo_tool_qwen3_1_7b.sh 2>&1 | tee /root/logs/tool_smoke.log
+```
+
+工具脚本自带 `PYTHONPATH=/root/agentic_rl/src`（工具类的 `class_name` 靠它 import）。
+
+## Day 31 会话建议（待执行）
+
+```text
+0:00–0:10  环境检查（盘保留的话 venv/模型/数据都在）
+0:10–0:20  生成工具版 parquet：scripts/build_tool_data.py --dataset all
+0:20–0:30  baseline 1 重跑准备：确认 prompts.py 是无状态版（旧 56.0% 作废）
+0:30–1:30  baseline 1 全量重跑（1319 题，约 50 分钟）
+1:30–2:00  工具 GRPO 冒烟 2 步：人工看 rollout 轨迹（工具调用、observation、mask）
+2:00–...   冒烟通过 → 正式训练（步数按 step time 和剩余时长倒推）
+```
+
 ## 还没在真机验证过的地方
 
 - `setup.sh` 用 verl 的 `uv sync --extra vllm --extra fsdp`（锁文件决定 torch 2.11 + vLLM 0.24），
