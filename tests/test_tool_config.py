@@ -44,3 +44,27 @@ def test_budget_defaults_present():
     config = load()["tools"][0]["config"]
     for key in ("timeout_s", "memory_mb", "max_output_chars"):
         assert key in config
+
+
+def test_yaml_schema_matches_python_schema():
+    """YAML（训练侧）和 PYTHON_TOOL_SCHEMA（评测侧）必须逐字一致。
+
+    两份分开维护，改了一份忘另一份，baseline 1 和 RL 训练就会拿到不同的工具说明。
+    """
+    import re
+
+    from agentic_rl.tools.python_tool import PYTHON_TOOL_SCHEMA
+
+    yaml_schema = load()["tools"][0]["tool_schema"]
+
+    def norm(text: str) -> str:
+        return re.sub(r"\s+", " ", text).strip()
+
+    assert yaml_schema["function"]["name"] == PYTHON_TOOL_SCHEMA["function"]["name"]
+    assert norm(yaml_schema["function"]["description"]) == norm(
+        PYTHON_TOOL_SCHEMA["function"]["description"]
+    )
+    assert (
+        yaml_schema["function"]["parameters"]["required"]
+        == PYTHON_TOOL_SCHEMA["function"]["parameters"]["required"]
+    )

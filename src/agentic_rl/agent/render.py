@@ -16,23 +16,10 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 # OpenAI function-calling 风格的 schema；Qwen3 的模板认这个格式，verl 也认。
-PYTHON_TOOL: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "python",
-        "description": "Execute Python code in a sandbox. Returns stdout and stderr.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "type": "string",
-                    "description": "Python code to run. Only the standard library is available.",
-                }
-            },
-            "required": ["code"],
-        },
-    },
-}
+# 工具声明只有一份，定义在 ``tools/python_tool.py``：训练侧（verl 读 YAML）和
+# 评测侧（baseline 1 的 chat template 注入）必须看到**完全相同**的 schema，
+# 否则两个方法拿到的工具说明不同，四组对比就不可比（Day 30 发现）。
+from agentic_rl.tools.python_tool import PYTHON_TOOL_SCHEMA as PYTHON_TOOL  # noqa: E402
 
 RenderFn = Callable[[Sequence[Mapping[str, str]]], str]
 

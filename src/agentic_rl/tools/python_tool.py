@@ -69,8 +69,9 @@ PYTHON_TOOL_SCHEMA: dict[str, Any] = {
         "name": "python",
         "description": (
             "Run a Python snippet in an isolated process and return its output. "
-            "Each call is a fresh process: variables from previous calls are NOT kept, "
-            "so compute everything you need in one snippet. Use print() for output."
+            "Each call is a fresh process: variables from previous calls are NOT "
+            "kept, so compute everything you need in one snippet. Use print() for "
+            "output. Only the standard library is available."
         ),
         "parameters": {
             "type": "object",
