@@ -73,3 +73,24 @@ tools:
 
 冒烟流程：装 `PYTHONPATH` → 生成工具版 parquet → 跑 2 步冒烟 → **人工看几条 rollout 轨迹**，
 确认工具真的被调用、observation 进了上下文、mask 正确 → 没问题再启动正式训练。
+
+## 补充：baseline 1 要重跑（Day 31）
+
+加了「无状态」说明之后，baseline 1（用旧 prompt 跑的 56.0%）和训练侧的 prompt 不一致了，
+四组对比的「同一个工具接口」前提被破坏。决定 **Day 31 开机器时重跑 baseline 1 全量**
+（`scripts/cloud/baselines.sh` 里的 react 段，约 50 分钟）。
+
+同时发现第二处不一致并已修：**工具 schema 的描述**原本有两份——
+
+- `agent/render.py:PYTHON_TOOL`（baseline 1 用）：「Execute Python code in a sandbox...」
+- `configs/tools/python_tool.yaml`（训练用）：「...fresh process...」
+
+同一个工具，两个方法看到的说明不同，同样不可比。现在统一成**一份来源**：
+
+```python
+# render.py
+from agentic_rl.tools.python_tool import PYTHON_TOOL_SCHEMA as PYTHON_TOOL
+```
+
+并加了测试 `test_yaml_schema_matches_python_schema`，比较 YAML 和 Python 两份 schema
+（去空白后逐字相等），以后改一份忘另一份会直接挂测试。
