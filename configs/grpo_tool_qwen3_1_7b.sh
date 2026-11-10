@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Day 31+：带 Python 工具的 GRPO（主方法）。
+#
+#   MODEL=/root/data/models/Qwen3-1.7B DATA_DIR=/root/data/processed \
+#     STEPS=300 bash configs/grpo_tool_qwen3_1_7b.sh
+#
+# 和纯推理版（grpo_reasoning_qwen3_1_7b.sh）的差别只有「多轮 + 工具」这几行：
+#   rollout.multi_turn.enable / tool_config_path / agent.default_agent_loop
+# 以及更长的 response_length（工具返回的 token 也算在 response 里）。
+set -xeuo pipefail
+
+MODEL=${MODEL:-/root/data/models/Qwen3-1.7B}
+DATA_DIR=${DATA_DIR:-/root/data/processed}
+OUT_DIR=${OUT_DIR:-/root/checkpoints/grpo_tool}
+STEPS=${STEPS:-300}
+SEED=${SEED:-1}
+NGPU=${NGPU:-1}
+TP=${TP:-1}
+TRAIN_BS=${TRAIN_BS:-32}
+MINI_BS=${MINI_BS:-16}
+MICRO_BS=${MICRO_BS:-1}
+DL_WORKERS=${DL_WORKERS:-0}
+LR=${LR:-1e-6}
+KL_COEF=${KL_COEF:-0.01}
+TEMPERATURE=${TEMPERATURE:-0.7}
+TOP_P=${TOP_P:-0.8}
+ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.35}
+TOOL_CONFIG=${TOOL_CONFIG:-/root/agentic_rl/configs/tools/python_tool.yaml}
+MAX_ASSISTANT_TURNS=${MAX_ASSISTANT_TURNS:-4}
+MAX_USER_TURNS=${MAX_USER_TURNS:-4}
+MAX_TOOL_RESPONSE_TOKENS=${MAX_TOOL_RESPONSE_TOKENS:-400}
+
+# 工具类要能被 import（class_name 是完整模块路径）
+export PYTHONPATH="${PYTHONPATH:-}:/root/agentic_rl/src"
+export TOKENIZERS_PARALLELISM=true
+
+"${PYTHON:-python3}" -m verl.trainer.main_ppo \
+  algorithm.adv_estimator=grpo \
+  algorithm.norm_adv_by_std_in_grpo=true \
+  algorithm.use_kl_in_reward=false \
+  algorithm.kl_ctrl.kl_coef=0.001 \
+  data.train_files="[${DATA_DIR}/gsm8k_train_tool.parquet,${DATA_DIR}/math_train_tool.parquet]" \
+  data.val_files="[${DATA_DIR}/gsm8k_train_tool.parquet]" \
+  data.train_batch_size="${TRAIN_BS}" \
+  data.val_batch_size=8 \
+  data.max_prompt_length=768 \
+  data.max_response_length=2048 \
+  data.filter_overlong_prompts=true \
+  data.truncation=error \
+  data.seed="${SEED}" \
+  data.dataloader_num_workers="${DL_WORKERS}" \
+  +data.apply_chat_template_kwargs.enable_thinking=false \
+  actor_rollout_ref.model.path="${MODEL}" \
+  actor_rollout_ref.model.use_remove_padding=true \
+  +actor_rollout_ref.model.override_config.attn_implementation=sdpa \
+  actor_rollout_ref.actor.optim.lr="${LR}" \
+  actor_rollout_ref.actor.ppo_mini_batch_size="${MINI_BS}" \
+  actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu="${MICRO_BS}" \
+  actor_rollout_ref.actor.use_kl_loss=true \
+  actor_rollout_ref.actor.kl_loss_coef="${KL_COEF}" \
+  actor_rollout_ref.actor.kl_loss_type=low_var_kl \
+  actor_rollout_ref.actor.loss_agg_mode=token-mean \
+  actor_rollout_ref.actor.entropy_coeff=0.0 \
+  actor_rollout_ref.actor.use_dynamic_bsz=true \
+  actor_rollout_ref.actor.ppo_max_token_len_per_gpu=16384 \
+  actor_rollout_ref.actor.use_torch_compile=false \
+  actor_rollout_ref.rollout.name=vllm \
+  actor_rollout_ref.rollout.n=8 \
+  actor_rollout_ref.rollout.temperature="${TEMPERATURE}" \
+  actor_rollout_ref.rollout.top_p="${TOP_P}" \
+  actor_rollout_ref.rollout.tensor_model_parallel_size="${TP}" \
+  actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_MEM}" \
+  actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8 \
+  actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=8 \
+  actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=16384 \
+  actor_rollout_ref.rollout.multi_turn.enable=true \
+  actor_rollout_ref.rollout.multi_turn.format=hermes \
+  actor_rollout_ref.rollout.multi_turn.tool_config_path="${TOOL_CONFIG}" \
+  actor_rollout_ref.rollout.multi_turn.max_assistant_turns="${MAX_ASSISTANT_TURNS}" \
+  actor_rollout_ref.rollout.multi_turn.max_user_turns="${MAX_USER_TURNS}" \
+  actor_rollout_ref.rollout.multi_turn.max_parallel_calls=1 \
+  actor_rollout_ref.rollout.multi_turn.max_tool_response_length="${MAX_TOOL_RESPONSE_TOKENS}" \
+  actor_rollout_ref.rollout.multi_turn.tool_response_truncate_side=middle \
+  actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent \
+  custom_reward_function.path="/root/agentic_rl/src/agentic_rl/rewards/verl_reward.py" \
+  custom_reward_function.name=compute_score \
+  trainer.total_epochs=1 \
+  trainer.total_training_steps="${STEPS}" \
+  trainer.n_gpus_per_node="${NGPU}" \
+  trainer.nnodes=1 \
+  trainer.project_name=agentic-rl \
+  trainer.experiment_name=grpo_tool_qwen3_1.7b \
+  trainer.default_local_dir="${OUT_DIR}" \
+  trainer.save_freq=50 \
+  trainer.max_actor_ckpt_to_keep=2 \
+  trainer.resume_mode=auto \
+  trainer.test_freq=-1 \
+  trainer.val_before_train=false \
+  trainer.logger='["console"]'

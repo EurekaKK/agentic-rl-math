@@ -1,0 +1,32 @@
+# verl 的工具配置（Day 30）：把 PythonTool 注册成 rollout 可调用的工具。
+#
+# 格式来自 verl v0.9.1：verl/tools/tool_registry.py:55-78 会按 class_name 导入类，
+# 把 config 和 tool_schema 传进构造函数。class_name 是**完整模块路径**，
+# 所以启动训练时 PYTHONPATH 要包含项目的 src/。
+#
+#   训练脚本里传：actor_rollout_ref.rollout.multi_turn.tool_config_path=configs/tools/python_tool.yaml
+tools:
+  - class_name: "agentic_rl.tools.python_tool.PythonTool"
+    config:
+      type: native
+      # 默认预算；单个样本可以通过 extra_info.tools_kwargs.python.create_kwargs 覆盖
+      timeout_s: 5.0
+      memory_mb: 1024
+      max_output_chars: 1200
+    tool_schema:
+      type: function
+      function:
+        name: python
+        description: >-
+          Execute Python code in an isolated process and return stdout/stderr.
+          Only the standard library is available. Each call is a fresh process:
+          variables from earlier calls are NOT kept, so put everything a
+          computation needs into one snippet. Use print() for any value you need.
+        parameters:
+          type: object
+          properties:
+            code:
+              type: string
+              description: Python source code to execute.
+          required:
+            - code

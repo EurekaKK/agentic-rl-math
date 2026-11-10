@@ -1,0 +1,82 @@
+"""工具版数据（Day 30）：给 verl 的多轮 rollout 用。
+
+和 Day 23 的 CoT 版数据相比只有两处差别：
+
+1. **system prompt 换成工具版**（:data:`REACT_TOOL_SYSTEM_PROMPT`）——和 baseline 1
+   （prompt Agent）用同一个 prompt，四组对比才可比；
+2. **``extra_info`` 里加 ``need_tools_kwargs`` 和 ``tools_kwargs``**——verl 用它在
+   每次工具调用前把预算传给工具（``tool_agent_loop.py:486`` 的 ``create_kwargs``）。
+
+题目、gold、``index`` 的生成逻辑完全复用 :func:`agentic_rl.data.math_datasets.build_records`。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from agentic_rl.config import MAX_TOOL_OUTPUT_CHARS, SANDBOX_MEMORY_MB, SANDBOX_TIMEOUT_S
+from agentic_rl.data.math_datasets import (
+    DATA_SOURCES,
+    build_records,
+    load_gsm8k,
+    load_math,
+    write_parquet,
+)
+from agentic_rl.prompts import REACT_TOOL_SYSTEM_PROMPT
+
+
+def default_tools_kwargs() -> dict[str, Any]:
+    """每个样本传给 pytest 工具的初始化参数（verl 的 ``create_kwargs``）。"""
+    return {
+        "python": {
+            "create_kwargs": {
+                "timeout_s": SANDBOX_TIMEOUT_S,
+                "memory_mb": SANDBOX_MEMORY_MB,
+                "max_output_chars": MAX_TOOL_OUTPUT_CHARS,
+            }
+        }
+    }
+
+
+def build_tool_records(
+    rows: list[dict[str, str]],
+    dataset: str,
+    *,
+    split: str = "train",
+    tools_kwargs: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """在 CoT 版样本的基础上换成工具版 prompt 和 ``tools_kwargs``。"""
+    return build_records(
+        rows,
+        dataset,
+        split=split,
+        system_prompt=REACT_TOOL_SYSTEM_PROMPT,
+        extra_extra_info={
+            "need_tools_kwargs": True,
+            "tools_kwargs": tools_kwargs or default_tools_kwargs(),
+        },
+    )
+
+
+def to_tool_parquet(
+    dataset: str,
+    out_dir: Path,
+    *,
+    split: str = "train",
+    limit: int | None = None,
+    seed: int = 42,
+    tools_kwargs: dict[str, Any] | None = None,
+) -> Path:
+    """加载 + 转换 + 落盘，文件名 ``{dataset}_{split}_tool.parquet``。"""
+    if dataset == "gsm8k":
+        rows = load_gsm8k(split)
+    elif dataset == "math":
+        rows = load_math(split, limit=limit, seed=seed)
+    else:
+        raise ValueError(f"未知数据集 {dataset}，只支持 {sorted(DATA_SOURCES)}")
+
+    records = build_tool_records(rows, dataset, split=split, tools_kwargs=tools_kwargs)
+    if limit is not None:
+        records = records[:limit]
+    return write_parquet(records, Path(out_dir) / f"{dataset}_{split}_tool.parquet")
