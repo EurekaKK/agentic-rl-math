@@ -99,8 +99,13 @@ def build_records(
     dataset: str,
     *,
     split: str = "train",
+    system_prompt: str = COT_SYSTEM_PROMPT,
+    extra_extra_info: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """把 ``question``/``answer`` 行转成 verl 的样本字典。
+
+    ``system_prompt`` 和 ``extra_extra_info`` 是给工具版数据（Day 30）复用的入口：
+    工具版只换 system prompt、并在 ``extra_info`` 里加上 ``tools_kwargs``。
 
     - 题面去重（同一道题只留第一条）、过滤超长题面；
     - ``ground_truth`` 用**抽取后**的答案：GSM8K 走 ``extract_gsm8k_answer``
@@ -133,7 +138,7 @@ def build_records(
             {
                 "data_source": DATA_SOURCES[dataset],
                 "prompt": [
-                    {"role": "system", "content": COT_SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": question},
                 ],
                 "ability": "math",
@@ -144,6 +149,7 @@ def build_records(
                     "answer": str(row["answer"]),
                     "question": question,
                     "dataset": dataset,
+                    **(extra_extra_info or {}),
                 },
             }
         )

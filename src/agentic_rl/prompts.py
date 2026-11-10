@@ -48,5 +48,8 @@ Use the tool for arithmetic, brute force, or checking your work. Only the Python
 standard library is available; print every value you need, because the tool only
 returns what the program prints.
 
+Each call runs in a fresh process: variables from earlier calls are NOT kept. Put
+everything a computation needs into one snippet.
+
 When you know the final answer, stop calling the tool and write it in \\boxed{}.
 """
