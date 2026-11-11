@@ -26,6 +26,15 @@ TEMPERATURE=${TEMPERATURE:-0.7}
 TOP_P=${TOP_P:-0.8}
 ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.35}
 TOOL_CONFIG=${TOOL_CONFIG:-/root/agentic_rl/configs/tools/python_tool.yaml}
+# 设了 DUMP_DIR 就把每步 rollout 的文本 dump 下来（冒烟用；正式训练别开，几百 MB）
+DUMP_DIR=${DUMP_DIR:-}
+# MASK_DEBUG=1 时换成会打印 [mask-debug] 的 agent loop（configs/tools/agent_loop_debug.yaml）
+if [ "${MASK_DEBUG:-0}" = "1" ]; then
+  AGENT_LOOP=${AGENT_LOOP:-tool_agent_debug}
+else
+  AGENT_LOOP=${AGENT_LOOP:-tool_agent}
+fi
+AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-/root/agentic_rl/configs/tools/agent_loop_debug.yaml}
 MAX_ASSISTANT_TURNS=${MAX_ASSISTANT_TURNS:-4}
 MAX_USER_TURNS=${MAX_USER_TURNS:-4}
 MAX_TOOL_RESPONSE_TOKENS=${MAX_TOOL_RESPONSE_TOKENS:-400}
@@ -81,10 +90,12 @@ export TOKENIZERS_PARALLELISM=true
   actor_rollout_ref.rollout.multi_turn.max_parallel_calls=1 \
   actor_rollout_ref.rollout.multi_turn.max_tool_response_length="${MAX_TOOL_RESPONSE_TOKENS}" \
   actor_rollout_ref.rollout.multi_turn.tool_response_truncate_side=middle \
-  actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent \
+  actor_rollout_ref.rollout.agent.default_agent_loop="${AGENT_LOOP}" \
+  actor_rollout_ref.rollout.agent.agent_loop_config_path="${AGENT_LOOP_CONFIG}" \
   custom_reward_function.path="/root/agentic_rl/src/agentic_rl/rewards/verl_reward.py" \
   custom_reward_function.name=compute_score \
   trainer.total_epochs=1 \
+  ${DUMP_DIR:+trainer.rollout_data_dir="${DUMP_DIR}"} \
   trainer.total_training_steps="${STEPS}" \
   trainer.n_gpus_per_node="${NGPU}" \
   trainer.nnodes=1 \

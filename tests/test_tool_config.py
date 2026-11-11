@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs" / "tools" / "python_tool.yaml"
+AGENT_LOOP_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "tools" / "agent_loop_debug.yaml"
 
 
 def load() -> dict:
@@ -68,3 +69,12 @@ def test_yaml_schema_matches_python_schema():
         yaml_schema["function"]["parameters"]["required"]
         == PYTHON_TOOL_SCHEMA["function"]["parameters"]["required"]
     )
+
+
+def test_agent_loop_debug_config_registers_target():
+    """冒烟用的 agent loop 注册文件：verl 读进来是 list，每项要有 name 和 _target_。"""
+    data = yaml.safe_load(AGENT_LOOP_CONFIG.read_text())
+    assert isinstance(data, list) and len(data) == 1
+    entry = data[0]
+    assert entry["name"] == "tool_agent_debug"
+    assert entry["_target_"] == "agentic_rl.tools.debug_agent_loop.MaskDebugToolAgentLoop"

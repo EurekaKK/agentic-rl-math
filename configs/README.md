@@ -51,9 +51,14 @@ bash configs/sft_lora_qwen3_1_7b.sh
 python scripts/build_tool_data.py --dataset all --out-dir /root/data/processed
 
 # 2. 冒烟两步：重点看工具有没有被调用、工具 token 的 mask 是不是 0
-STEPS=2 bash configs/grpo_tool_qwen3_1_7b.sh 2>&1 | tee /root/logs/tool_smoke.log
+STEPS=2 MASK_DEBUG=1 \
+    DUMP_DIR=/root/results/rollout_dumps \
+    bash configs/grpo_tool_qwen3_1_7b.sh 2>&1 | tee /root/logs/tool_smoke.log
 
-# 3. 正式
+# 3. 看 mask 结构（日志里的 [mask-debug]）和轨迹
+python scripts/inspect_tool_rollout.py /root/results/rollout_dumps --show 3
+
+# 4. 正式（MASK_DEBUG / DUMP_DIR 都不带，loop 回到 tool_agent）
 STEPS=300 bash configs/grpo_tool_qwen3_1_7b.sh
 ```
 
