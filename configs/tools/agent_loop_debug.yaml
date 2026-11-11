@@ -1,0 +1,10 @@
+# 冒烟用：注册一个会打印 response_mask 结构的 agent loop（Day 31）。
+#
+# 训练脚本里传：
+#   actor_rollout_ref.rollout.agent.agent_loop_config_path=configs/tools/agent_loop_debug.yaml
+#   actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent_debug
+#
+# 格式来自 verl v0.9.1 的 AgentLoopWorker：读进来是一个 list，每项用 hydra 实例化，
+# 所以 `_target_` 要是可 import 的完整路径（PYTHONPATH 里要有项目的 src/）。
+- name: tool_agent_debug
+  _target_: agentic_rl.tools.debug_agent_loop.MaskDebugToolAgentLoop
