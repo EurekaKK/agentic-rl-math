@@ -25,7 +25,7 @@ STEP_RE = re.compile(r"step:(\d+) - (.*)$")
 PAIR_RE = re.compile(r"([A-Za-z0-9_/]+):([-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)")
 
 # 英文标题：DejaVu 没有中文字形，中文会画成方块
-METRICS = {
+BASE_METRICS = {
     "critic/score/mean": ("reward (T=1.0 sampling)", "reward（训练时 T=1.0）"),
     "response_length/mean": ("response length (tokens)", "回答长度"),
     "actor/kl_loss": ("KL in loss", "KL"),
@@ -33,6 +33,19 @@ METRICS = {
     "actor/grad_norm": ("gradient norm", "梯度范数"),
     "timing_s/step": ("seconds per step", "每步耗时"),
 }
+
+# 带工具的训练多了 agent_loop 的耗时指标。注意 `agent_loop/tool_calls/mean` 是
+# **工具执行耗时（秒）**，不是调用次数（次数看 rollout dump，用 inspect_tool_rollout.py）。
+TOOL_METRICS = {
+    "critic/score/mean": ("reward (sampled)", "reward（采样）"),
+    "response_length/mean": ("response length (tokens)", "回答长度"),
+    "agent_loop/tool_calls/mean": ("time spent in tools (s)", "工具执行耗时"),
+    "agent_loop/generate_sequences/mean": ("generation time (s)", "生成耗时"),
+    "actor/entropy": ("policy entropy", "策略熵"),
+    "actor/kl_loss": ("KL in loss", "KL"),
+}
+
+METRICS = {**BASE_METRICS, **TOOL_METRICS}
 
 
 def parse(path: Path) -> dict[str, list[tuple[int, float]]]:
@@ -47,6 +60,13 @@ def parse(path: Path) -> dict[str, list[tuple[int, float]]]:
             if key in data:
                 data[key].append((step, float(value)))
     return data
+
+
+def pick_metrics(data: dict[str, list[tuple[int, float]]]) -> dict[str, tuple[str, str]]:
+    """有 agent_loop 指标就画带工具的那套，否则用纯推理的那套。"""
+    if data.get("agent_loop/tool_calls/mean"):
+        return TOOL_METRICS
+    return BASE_METRICS
 
 
 def rolling(points: list[tuple[int, float]], window: int = 20):
@@ -70,9 +90,10 @@ def main() -> int:
     if not data["critic/score/mean"]:
         print("没解析到 step 行，检查日志格式")
         return 1
+    metrics = pick_metrics(data)
 
     figure, axes = plt.subplots(2, 3, figsize=(15, 7))
-    for axis, (key, (title_en, _)) in zip(axes.flat, METRICS.items()):
+    for axis, (key, (title_en, _)) in zip(axes.flat, metrics.items()):
         points = data[key]
         if not points:
             axis.set_visible(False)
@@ -92,7 +113,7 @@ def main() -> int:
 
     # 前后对比（前 20 步 vs 后 20 步），直接抄进笔记
     print("\n指标                  前 20 步均值   后 20 步均值")
-    for key, (_, title) in METRICS.items():
+    for key, (_, title) in metrics.items():
         points = data[key]
         if len(points) < 40:
             continue

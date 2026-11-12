@@ -1,5 +1,67 @@
 # 云端会话脚本
 
+## Day 31：工具 GRPO 冒烟（2×4090，约 30 分钟）
+
+今天的会话**不训练**，只验证多轮工具链路。三步：
+
+一条命令跑完整个会话（环境 → 冒烟 → baseline 1 → 训练 → 自动评测）：
+
+```bash
+bash scripts/cloud/day31_session.sh
+
+# 时间紧：先不重跑 baseline 1
+SKIP_BASELINE=1 bash scripts/cloud/day31_session.sh
+
+# 只跑某一步
+bash scripts/cloud/day31.sh          # 冒烟
+bash scripts/cloud/baseline1.sh      # baseline 1
+STEPS=300 bash scripts/cloud/train_tool.sh
+bash scripts/cloud/finish_tool.sh    # 训练结束后合并 + 全量评测（会话脚本会自动起）
+```
+
+盘保留时 `setup.sh` 会先试 import，torch/vllm/verl 都在就跳过安装（几秒过）。
+GPU 数自动取 `min(nvidia-smi -L, 2)`，2 卡自动 FSDP=2 + TP=2；单卡退回 NGPU=1。
+
+| 阶段 | 时间 | 花费（2×4090 ¥5.06/h） |
+|---|---|---|
+| setup（盘保留） | 1–2 分钟 | ≈ ¥0.1 |
+| 冒烟 2 步 + 看轨迹 | 10–15 分钟 | ≈ ¥1 |
+| baseline 1 全量 | 约 50 分钟 | ≈ ¥4 |
+| 正式训练 300 步 | 9–12 小时 | ¥45–60 |
+| 收尾：合并 + 带工具全量评测 | 约 1 小时 | ≈ ¥5 |
+
+训练或评测挂了都**不关机**：块是预付的。崩溃由 `watchdog.sh` 自动 resume（最多 3 次），
+NaN 则停下等人；收尾完成后出现 `/root/logs/finish_tool.done`。
+
+```bash
+# 本地：同步代码（用 ~/.ssh/config 里的别名）
+bash scripts/cloud/sync.sh zhixing-2x4090
+
+# 云上
+ssh zhixing-2x4090
+cd /root/agentic_rl
+bash scripts/cloud/preflight.sh      # 只读检查：GPU/驱动/内存/venv/模型/数据
+bash scripts/cloud/setup.sh        # 盘保留的话 1–2 分钟
+bash scripts/cloud/day31.sh        # 生成工具 parquet → 2 步冒烟 → 查 mask → 打轨迹
+
+# 冒烟过了再选一个：
+bash scripts/cloud/baseline1.sh                      # 重跑 baseline 1 全量，约 50 分钟
+STEPS=300 bash configs/grpo_tool_qwen3_1_7b.sh       # 正式训练，放 tmux
+```
+
+`day31.sh` 会在这些情况下非 0 退出，**不要跳过**：没有 `[mask-debug]` 输出、日志里出现
+`!!!`（工具 token 进了 loss）、`samples with >=1 call: 0`（一次工具都没调）。
+
+`baseline1.sh` 把旧结果改名成 `react_gsm8k_oldprompt.jsonl`，并用 `--max-turns 4` 和训练的
+`max_assistant_turns=4` 对齐（Day 20 用的是 3）。
+
+2×4090 的默认参数在 `configs/grpo_tool_qwen3_1_7b.sh` 里由环境变量给：
+`NGPU=2`（torchrun 起两进程，FSDP=2）、`TP=2`（vLLM 张量并行）、`ROLLOUT_GPU_MEM=0.4`。
+
+**建实例时先看驱动**：`setup.sh` 装的是 `torch 2.11.0+cu130`，需要驱动支持 CUDA 13（≈580+）。
+开机第一屏 `nvidia-smi` 的 `CUDA Version` 小于 13 会直接停下并提示换镜像，不要硬装。
+规格选 16 核 / 48GB 内存（智星云最高档），8 核 16G 只够推理。
+
 一次 **16 小时** 的 A100 会话（¥8/h × 16 = ¥128，磁盘 200GB 保留另计 ≈ ¥2.88/天）里，
 把 Day 20 的 baseline 和 Day 24 的 GRPO 一次做完。
 

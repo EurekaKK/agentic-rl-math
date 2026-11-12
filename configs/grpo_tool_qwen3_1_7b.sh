@@ -9,6 +9,8 @@
 # 以及更长的 response_length（工具返回的 token 也算在 response 里）。
 set -xeuo pipefail
 
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
 MODEL=${MODEL:-/root/data/models/Qwen3-1.7B}
 DATA_DIR=${DATA_DIR:-/root/data/processed}
 OUT_DIR=${OUT_DIR:-/root/checkpoints/grpo_tool}
@@ -25,7 +27,7 @@ KL_COEF=${KL_COEF:-0.01}
 TEMPERATURE=${TEMPERATURE:-0.7}
 TOP_P=${TOP_P:-0.8}
 ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.35}
-TOOL_CONFIG=${TOOL_CONFIG:-/root/agentic_rl/configs/tools/python_tool.yaml}
+TOOL_CONFIG=${TOOL_CONFIG:-${REPO_ROOT}/configs/tools/python_tool.yaml}
 # 设了 DUMP_DIR 就把每步 rollout 的文本 dump 下来（冒烟用；正式训练别开，几百 MB）
 DUMP_DIR=${DUMP_DIR:-}
 # MASK_DEBUG=1 时换成会打印 [mask-debug] 的 agent loop（configs/tools/agent_loop_debug.yaml）
@@ -34,16 +36,23 @@ if [ "${MASK_DEBUG:-0}" = "1" ]; then
 else
   AGENT_LOOP=${AGENT_LOOP:-tool_agent}
 fi
-AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-/root/agentic_rl/configs/tools/agent_loop_debug.yaml}
+AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/tools/agent_loop_debug.yaml}
 MAX_ASSISTANT_TURNS=${MAX_ASSISTANT_TURNS:-4}
 MAX_USER_TURNS=${MAX_USER_TURNS:-4}
 MAX_TOOL_RESPONSE_TOKENS=${MAX_TOOL_RESPONSE_TOKENS:-400}
 
 # 工具类要能被 import（class_name 是完整模块路径）
-export PYTHONPATH="${PYTHONPATH:-}:/root/agentic_rl/src"
+export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${REPO_ROOT}/src"
 export TOKENIZERS_PARALLELISM=true
 
-"${PYTHON:-python3}" -m verl.trainer.main_ppo \
+# 多卡要用 torchrun 起（FSDP 分片靠 RANK/WORLD_SIZE）；单卡直接 python -m。
+if [ "${NGPU}" -gt 1 ]; then
+  LAUNCH=("${TORCHRUN:-torchrun}" --nnodes=1 --nproc_per_node="${NGPU}" -m verl.trainer.main_ppo)
+else
+  LAUNCH=("${PYTHON:-python3}" -m verl.trainer.main_ppo)
+fi
+
+"${LAUNCH[@]}" \
   algorithm.adv_estimator=grpo \
   algorithm.norm_adv_by_std_in_grpo=true \
   algorithm.use_kl_in_reward=false \
@@ -52,7 +61,7 @@ export TOKENIZERS_PARALLELISM=true
   data.val_files="[${DATA_DIR}/gsm8k_train_tool.parquet]" \
   data.train_batch_size="${TRAIN_BS}" \
   data.val_batch_size=8 \
-  data.max_prompt_length=768 \
+  data.max_prompt_length=1024 \
   data.max_response_length=2048 \
   data.filter_overlong_prompts=true \
   data.truncation=error \
@@ -92,7 +101,7 @@ export TOKENIZERS_PARALLELISM=true
   actor_rollout_ref.rollout.multi_turn.tool_response_truncate_side=middle \
   actor_rollout_ref.rollout.agent.default_agent_loop="${AGENT_LOOP}" \
   actor_rollout_ref.rollout.agent.agent_loop_config_path="${AGENT_LOOP_CONFIG}" \
-  custom_reward_function.path="/root/agentic_rl/src/agentic_rl/rewards/verl_reward.py" \
+  custom_reward_function.path="${REPO_ROOT}/src/agentic_rl/rewards/verl_reward.py" \
   custom_reward_function.name=compute_score \
   trainer.total_epochs=1 \
   ${DUMP_DIR:+trainer.rollout_data_dir="${DUMP_DIR}"} \

@@ -1,4 +1,4 @@
-# Day 31（工作日准备）：冒烟前把 mask 这条链路搞清楚
+# Day 31（工作日准备 + 附加学习）：mask、loss 聚合与上云脚本
 
 Day 31 本身要上云（冒烟 + 重跑 baseline 1），是周末的活。今天这 1 小时只做三件事：
 读 mask 的代码路径、review 两个新脚本、过一遍周末清单。**不动机器**。
@@ -89,6 +89,19 @@ embedding 梯度范数（按位置）
 | `configs/tools/agent_loop_debug.yaml` | 上面的注册文件（`agent_loop_config_path` 读 list + `_target_`） |
 | `scripts/inspect_tool_rollout.py` | 读 `trainer.rollout_data_dir` 的 dump，汇总工具调用率 / 轮数 / acc，打印完整轨迹 |
 | `configs/grpo_tool_qwen3_1_7b.sh` | 加 `MASK_DEBUG=1`（换 debug loop）和 `DUMP_DIR`（dump 轨迹）两个开关 |
+| `scripts/check_prompt_budget.py` | 用 tokenizer 量工具版 prompt / observation 的 token，防 `filter_overlong_prompts` 静默丢样本 |
+| `scripts/plot_training.py` | 自动识别带工具日志，改画 `agent_loop/tool_calls`（注意是**耗时秒数**，不是调用次数） |
+| `learn/day31_reward/format_bonus_demo.py` | 0.1 格式分在 GRPO 里的作用（组内有差异才会影响 advantage），Day 34 消融时用 |
+
+### 本地量到的 token 预算（Qwen3 tokenizer，全量）
+
+| 数据 | 样本 | p50 | p95 | max | 结论 |
+|---|---|---|---|---|---|
+| GSM8K train | 7473 | 357 | 402 | 513 | 768 够 |
+| MATH train | 7436 | 350 | 515 | **888** | **17 条超 768，会被丢掉** → 预算改 1024 |
+
+observation（`max_tool_response_length=400`）：标量输出 34 token、报错 54、20 行输出 268，
+都在 400 以内。所以配置里 `data.max_prompt_length` 从 768 改成了 **1024**。
 
 冒烟日志里期望看到：
 
@@ -102,19 +115,30 @@ embedding 梯度范数（按位置）
 
 出现 `!!! 调用了 N 次工具，但 mask 全为 1` 就停下，别开正式训练。
 
-## 3. 周末 checklist（约 2 小时，2×4090）
+## 3. 上云 checklist（约 2 小时，2×4090）
+
+已封成三个脚本，别手敲长命令：
+
+| 步骤 | 命令（本地/云上） |
+|---|---|
+| 同步代码 | 本地 `bash scripts/cloud/sync.sh zhixing-2x4090` |
+| 装环境（幂等） | 云上 `bash scripts/cloud/setup.sh` |
+| 冒烟 + 查 mask + 打轨迹 | 云上 `bash scripts/cloud/day31.sh` |
+| baseline 1 全量 | 云上 `bash scripts/cloud/baseline1.sh` |
+
+要一次跑到底（冒烟 → baseline 1 → 300 步训练 → 自动评测）：`bash scripts/cloud/day31_session.sh`。
+盘保留时 `setup.sh` 会先试 `import torch, vllm, verl`，能过就跳过安装。
 
 ```text
 0:00  开机，nvidia-smi + 内存，确认数据盘还在
-0:05  本地 tar → scp → 解包（不含 data/checkpoints/results/third_party）
-0:10  python scripts/build_tool_data.py --dataset all --out-dir /root/data/processed
-0:25  冒烟：STEPS=2 MASK_DEBUG=1 DUMP_DIR=/root/results/rollout_dumps bash configs/grpo_tool_qwen3_1_7b.sh
-      看 [mask-debug]、看 tool_calls 指标、看 reward 有没有 0.1 的格式分
-0:40  python scripts/inspect_tool_rollout.py /root/results/rollout_dumps --show 2
-      人工确认：<tool_call> 有 <tool_response> 回应；第二轮 assistant 用上了 observation
-0:50  baseline 1 全量重跑（旧 prompt 的 56.0% 作废），tmux 里跑，约 50 分钟
+0:05  本地 bash scripts/cloud/sync.sh zhixing-2x4090
+0:10  云上 bash scripts/cloud/setup.sh（新盘 30–40 分钟，旧盘 1–2 分钟）
+0:35  bash scripts/cloud/day31.sh
+      脚本自己会：生成工具 parquet → 2 步冒烟 → 查 [mask-debug] → 打 2 条轨迹
+      人工再看一遍 /root/results/tool_smoke_traces.txt：observation 有没有被第二轮用上
+0:50  bash scripts/cloud/baseline1.sh（tmux，约 50 分钟；--max-turns 4 对齐训练）
 1:40  两件事都通过 → 正式训练：
-      STEPS=300 bash configs/grpo_tool_qwen3_1_7b.sh   # tmux，约 11h
+      STEPS=300 NGPU=2 TP=2 ROLLOUT_GPU_MEM=0.4 bash configs/grpo_tool_qwen3_1_7b.sh  # tmux，约 11h
       没通过 → 先记下失败点，今天不烧正式训练
 2:00  拉 /root/results/*.jsonl 回本地，写 notes，勾 PLAN
 ```
@@ -132,3 +156,86 @@ embedding 梯度范数（按位置）
 上 `setrlimit` 直接 EINVAL，只在 Linux 生效）。
 
 查看器用假 dump 跑过一遍（`/tmp/demo_dumps`），汇总和轨迹打印都正常。
+
+## 5. 附加学习：loss 聚合与长度偏差（不上机器的这天）
+
+> 1 小时版：只做 5.1，做完就收工；5.2（ReTool）留到训练跑起来、等结果的时候读。
+
+### 60 分钟安排（只做 5.1）
+
+| 时间 | 做什么 | 产出 |
+|---|---|---|
+| 5 min | `python learn/day31_loss_agg/loss_agg_demo.py` | 记住 4 种 mode 的系数差异 |
+| 20 min | 读 `agg_loss`（`verl_trainer_ppo_core_algos.py:1140-1210`）和 `:1280` 的调用 | 能写出 token-mean 的公式 |
+| 15 min | 自己推：`1/L_i` 为什么纵容「又长又错」；工具 token 算不算进分母 | 两段推导 |
+| 15 min | 回答下面 3 问，写进本节 | 3 行答案 |
+| 5 min | 合上笔记，用 3 句话讲给「面试官」听 | 口头版 |
+
+### 5.1 四种聚合，差别只有「每个 token 的系数里有没有 1/L_i」
+
+`learn/day31_loss_agg/loss_agg_demo.py`（两条轨迹：100 token / +1 与 400 token / −1）：
+
+| mode | 每 token 系数 | 短轨迹总贡献 | 长轨迹总贡献 |
+|---|---|---|---|
+| `token-mean`（verl 默认，我们用的） | 1/N | 0.20 | 0.80 |
+| `seq-mean-token-mean`（GRPO 原式） | 1/(B·L_i) | 0.50（每 token 系数 0.005） | 0.50（每 token 系数 0.00125，是短的 1/4） |
+| `seq-mean-token-sum` | 1/B | 50 | 200 |
+| `seq-mean-token-sum-norm`（Dr. GRPO） | 1/(B·L_max) | 0.125 | 0.50 |
+
+Dr. GRPO（*Understanding R1-Zero-Like Training*）指出的两个偏差：
+
+1. **难度偏差**：按组内 std 归一化 advantage，会让简单题/难题的权重失衡；
+   → `algorithm.norm_adv_by_std_in_grpo=false`（我们目前还是 `true`）。
+2. **长度偏差**：loss 除以各自的 `L_i`，偏向「短的正确答案 + 长的错误答案」；
+   → 改成固定长度归一（`seq-mean-token-sum-norm`）。
+
+**我们暂时不改**：baseline 2（纯推理 GRPO）用的是 `token-mean` + `norm_by_std=true`，
+四组对比必须同口径；要改就作为单独消融，四组一起重跑。
+
+三个自测问题：
+
+1. `token-mean` 下长轨迹为什么权重更大？如果工具 token 没 mask，会更严重吗？
+   （会：分母变大，且工具 token 也参与「话语权」）
+2. GRPO 原式的 `1/L_i` 为什么会纵容「又长又错」的回答？
+3. 如果带工具训练后 `response_length` 一路涨、acc 不涨，先怀疑什么？
+
+### 5.1.1 自测答案（2026-11-13，按讨论修正）
+
+1. `token-mean` 分母是 batch 内 mask=1 的 token 数，长轨迹有效 token 多 → 份额大。
+   工具 token 没 mask 会更严重，而且是**性质变化**：分母变大，同时权重被分给非动作 token，
+   等于混进一个「预测工具输出」的行为克隆项。
+2. 不是「改进慢」，是**总惩罚不随长度增加**：10 token 的错和 1000 token 的错都拿 `−|A|`；
+   每 token 强度被 `1/L_i` 摊薄，长度没有约束。反过来短的正确回答每 token 拿 `+|A|/L`，
+   被放大 → 偏向「短对 + 长错」。
+3. **advantage 和长度无关**（只看 reward）。长度只能通过两条路起作用：长度与正确率相关
+   （长轨迹更容易对 → 额外 token 吃正梯度），或者 `1/L_i` 归一化。
+   排查顺序：拆 assistant / observation 长度 → 按 acc 分组看谁变长 → 看 `tool_calls`
+   → 看 `format` → 看 entropy/KL。
+
+### 5.1.2 序列级 advantage 和「广播到每个 token」分别干什么
+
+- 是同一个量的两种形状：`[bs]` → `[bs, T]`，**广播不产生新信息**。
+- 序列级标量：组内比较、决定整条轨迹被增强/抑制、日志与筛选（全零组无梯度）；本身不产生梯度。
+- 广播后：与 `ratio`、`mask` 逐元素相乘进入 loss。一条轨迹内所有动作 token **同向同幅**
+  （A 相同），但 `ratio_t` 和 clip 逐 token 不同；工具 token 即使广播到了也被 `mask=0`。
+- 一句话：序列级是「评分」，广播是「把同一份评分发给每个 token 的工资单」；
+  乘上 mask / ratio / 归一化系数后，每个 token 实际到手的梯度不同。
+
+### 5.2 读 ReTool（arXiv 2504.11536, ICLR 2026），对着我们的设计回答
+
+事实先记牢：Qwen2.5-32B-Instruct，**cold-start SFT（合成带代码的推理轨迹）+ 工具增强 RL
+（PPO，只用 outcome reward）**；AIME2024 **67.0%，400 步**，文本 RL baseline 40.0%/1080 步；
+cold-start 模型单独就有 40.9%，和文本 RL 持平。分析部分讲了 CI 行为随训练怎么变、
+自我纠错怎么出现、代码用途前后差异。
+
+对照问题（写 5 行答案进笔记）：
+
+1. 它为什么一定要 cold-start SFT？我们省掉 SFT 的前提是什么、风险是什么？
+2. 它的 reward 只用 outcome，工具调用本身有没有奖励？为什么？
+3. 它的「自我纠错」是训练出来的还是 prompt 出来的？在我们的日志里该看哪个指标？
+4. 它的 baseline 有哪些？换成我们的四组（CoT / prompt Agent / SFT / 纯推理 RL / 工具 RL）该怎么讲？
+
+**已知风险（写进项目记录）**：Day 19 的 0.5B 实测一次都不主动发 JSON 工具调用；如果
+Qwen3-1.7B 在冒烟里 `tool_calls=0`，GRPO 会拿到全同 reward、没有梯度。退路按代价排序：
+(a) system prompt 里加 1–2 个 few-shot 调用示例；(b) 提高格式奖励/加「调用一次」小奖励
+（Day 34 消融本来就要做）；(c) 少量 cold-start SFT（ReTool 路线，最贵）。

@@ -41,7 +41,9 @@ class MaskDebugToolAgentLoop(ToolAgentLoop):
                 output.response_mask,
                 lambda ids: self.tokenizer.decode(ids, skip_special_tokens=False),
                 index=self.debug_printed,
-                tool_calls=output.metrics.tool_calls,
+                # verl 的这个指标是「工具执行耗时（秒）」，不是调用次数
+                tools_called=output.metrics.tool_calls > 0,
+                tool_time=output.metrics.tool_calls,
                 num_turns=output.num_turns,
                 max_chars=self.debug_chars,
             )
