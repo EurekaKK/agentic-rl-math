@@ -37,36 +37,39 @@ def test_split_truncates_text():
 
 
 def test_check_mask_accepts_tool_observation():
-    assert check_mask([1, 1, 1, 0, 0, 0, 1, 1], tool_calls=1) == []
+    assert check_mask([1, 1, 1, 0, 0, 0, 1, 1], tools_called=True) == []
 
 
 def test_check_mask_flags_tool_tokens_in_loss():
-    problems = check_mask([1] * 8, tool_calls=2)
+    problems = check_mask([1] * 8, tools_called=True)
     assert any("工具返回的 token 会进 loss" in problem for problem in problems)
 
 
 def test_check_mask_flags_missing_generation_prefix():
-    problems = check_mask([0, 1, 1], tool_calls=1)
+    problems = check_mask([0, 1, 1], tools_called=True)
     assert any("mask[0] != 1" in problem for problem in problems)
 
 
 def test_check_mask_flags_zeros_without_tool_calls():
-    problems = check_mask([1, 1, 0, 0], tool_calls=0)
+    problems = check_mask([1, 1, 0, 0], tools_called=False)
     assert any("没有工具调用" in problem for problem in problems)
 
 
 def test_check_mask_flags_empty_and_illegal_values():
-    assert check_mask([], tool_calls=0) == ["response_mask 是空的"]
-    assert any("0/1 以外" in problem for problem in check_mask([1, 2], tool_calls=0))
+    assert check_mask([], tools_called=False) == ["response_mask 是空的"]
+    assert any("0/1 以外" in problem for problem in check_mask([1, 2], tools_called=False))
 
 
 def test_format_report_lists_segments_and_verdict():
-    report = format_mask_report([0, 1, 2, 3], [1, 1, 0, 0], decode, tool_calls=1, num_turns=2)
+    report = format_mask_report(
+        [0, 1, 2, 3], [1, 1, 0, 0], decode, tools_called=True, tool_time=1.25, num_turns=2
+    )
     assert "response=4 tok (mask=1: 2, mask=0: 2, segments=2)" in report
+    assert "tools=yes tool_time=1.25s" in report
     assert "mask=1 n=2" in report and "| ab" in report
     assert "ok: 工具观察段 mask=0" in report
 
 
 def test_format_report_prints_problem():
-    report = format_mask_report([0, 1, 2], [1, 1, 1], decode, tool_calls=1)
-    assert "!!! 调用了 1 次工具" in report
+    report = format_mask_report([0, 1, 2], [1, 1, 1], decode, tools_called=True)
+    assert "!!! 工具被调用了" in report

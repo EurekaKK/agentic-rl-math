@@ -59,7 +59,7 @@ def split_mask_segments(
     return segments
 
 
-def check_mask(response_mask: list[int], *, tool_calls: int = 0) -> list[str]:
+def check_mask(response_mask: list[int], *, tools_called: bool = False) -> list[str]:
     """返回发现的问题；空列表表示 mask 形态符合多轮工具 rollout 的预期。"""
     problems: list[str] = []
     if not response_mask:
@@ -69,9 +69,9 @@ def check_mask(response_mask: list[int], *, tool_calls: int = 0) -> list[str]:
     if response_mask[0] != 1:
         problems.append("第一段不是模型生成的 token（mask[0] != 1）")
     zero_count = response_mask.count(0)
-    if tool_calls > 0 and zero_count == 0:
-        problems.append(f"调用了 {tool_calls:g} 次工具，但 mask 全为 1：工具返回的 token 会进 loss")
-    if tool_calls == 0 and zero_count > 0:
+    if tools_called and zero_count == 0:
+        problems.append("工具被调用了，但 mask 全为 1：工具返回的 token 会进 loss")
+    if not tools_called and zero_count > 0:
         problems.append(f"没有工具调用，却有 {zero_count} 个 mask=0 的 token")
     return problems
 
@@ -82,18 +82,20 @@ def format_mask_report(
     decode,
     *,
     index: int = 0,
-    tool_calls: float = 0.0,
+    tools_called: bool = False,
+    tool_time: float = 0.0,
     num_turns: int = 0,
     max_chars: int = 200,
 ) -> str:
     """生成一段可直接 print 到训练日志里的报告。"""
     segments = split_mask_segments(token_ids, response_mask, decode, max_chars=max_chars)
-    problems = check_mask(response_mask, tool_calls=int(tool_calls))
+    problems = check_mask(response_mask, tools_called=tools_called)
     ones = response_mask.count(1)
     zeros = len(response_mask) - ones
 
     lines = [
-        f"[mask-debug] sample {index}: turns={num_turns} tool_calls={tool_calls:g} "
+        f"[mask-debug] sample {index}: turns={num_turns} tools={'yes' if tools_called else 'no'} "
+        f"tool_time={tool_time:.2f}s "
         f"response={len(response_mask)} tok (mask=1: {ones}, mask=0: {zeros}, segments={len(segments)})",
     ]
     for segment in segments:

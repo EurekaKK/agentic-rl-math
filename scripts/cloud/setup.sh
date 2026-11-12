@@ -21,6 +21,15 @@ echo "==================== $(date '+%F %T') setup ===================="
 
 echo "== 机器 =="
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+# cu130 的 wheel 需要驱动支持 CUDA 13（≈580+）。这里先卡一次，别装完 20 分钟才发现跑不起来。
+CUDA_VER=$(nvidia-smi | grep -oE "CUDA Version: [0-9]+\.[0-9]+" | head -1 | grep -oE "[0-9]+\.[0-9]+" || true)
+echo "驱动支持的 CUDA: ${CUDA_VER:-unknown}"
+if [ -n "${CUDA_VER}" ] && [ "${CUDA_VER%%.*}" -lt 13 ] && [ "${TORCH_CUDA:-cu130}" = "cu130" ]; then
+  echo "!! 驱动只到 CUDA ${CUDA_VER}，装 cu130 的 torch 会跑不起来"
+  echo "   换一个驱动 ≥ 580（CUDA 13）的镜像；或确认好兼容版本后用"
+  echo "   TORCH_VER=<x.y.z> TORCH_CUDA=cu124 VLLM_VER=<ver> bash scripts/cloud/setup.sh"
+  exit 1
+fi
 free -g | head -2
 MEM_GB=$(free -g | awk '/^Mem:/{print $2}')
 if [ "${MEM_GB}" -lt 40 ]; then
@@ -39,31 +48,46 @@ for cmd in curl git tmux aria2c ninja; do
   }
 done
 
-echo "== Python 环境（verl 锁定的版本，从国内镜像装）=="
+echo "== Python 环境 =="
+# 盘上已经装好的话直接跳过（保留实例/数据盘时，第二次开机应该几秒过）
+if "${VENV}/bin/python" -c \
+  "import torch, vllm, verl, sympy, pyarrow, ray; assert torch.cuda.is_available()" \
+  >/dev/null 2>&1; then
+  echo "已存在可用的 torch/vllm/verl，跳过安装"
+  NEED_INSTALL=0
+else
+  NEED_INSTALL=1
+fi
+
 # verl v0.9.1 锁定 torch==2.11.0 + vllm==0.24.0（cu130）。
 # uv sync 会按 uv.lock 去 pypi.org 取元数据，国内网络会卡住；这里用同样的版本号
 # 从阿里云装，效果等价：torch 从 pytorch-wheels/cu130 拿，其余走 pypi 镜像。
 INDEX=https://mirrors.aliyun.com/pypi/simple/
-TORCH_INDEX=https://mirrors.aliyun.com/pytorch-wheels/cu130/
+TORCH_VER=${TORCH_VER:-2.11.0}
+TORCH_CUDA=${TORCH_CUDA:-cu130}
+VLLM_VER=${VLLM_VER:-0.24.0}
+TORCH_INDEX="https://mirrors.aliyun.com/pytorch-wheels/${TORCH_CUDA}/"
 
-if [ ! -x "${VENV}/bin/python" ]; then
-  python3 -m venv "${VENV}"
-fi
-if ! command -v uv >/dev/null; then
-  "${VENV}/bin/pip" install -q -i "${INDEX}" uv
-  export PATH="${VENV}/bin:${PATH}"
-fi
-UV="${VENV}/bin/uv"
+if [ "${NEED_INSTALL}" = "1" ]; then
+  if [ ! -x "${VENV}/bin/python" ]; then
+    python3 -m venv "${VENV}"
+  fi
+  if ! command -v uv >/dev/null; then
+    "${VENV}/bin/pip" install -q -i "${INDEX}" uv
+    export PATH="${VENV}/bin:${PATH}"
+  fi
+  UV="${VENV}/bin/uv"
 
-"${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
-  --find-links "${TORCH_INDEX}" "torch==2.11.0+cu130"
-"${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
-  "vllm==0.24.0"
-"${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" --no-deps \
-  -e "${ROOT}/verl"
-"${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
-  "ray[default]" hydra-core tensordict codetiming dill pandas peft torchdata \
-  pylatexenc accelerate pyarrow sympy
+  "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
+    --find-links "${TORCH_INDEX}" "torch==${TORCH_VER}+${TORCH_CUDA}"
+  "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
+    "vllm==${VLLM_VER}"
+  "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" --no-deps \
+    -e "${ROOT}/verl"
+  "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
+    "ray[default]" hydra-core tensordict codetiming dill pandas peft torchdata \
+    pylatexenc accelerate pyarrow sympy
+fi
 
 echo "== 环境自检 =="
 "${VENV}/bin/python" - <<'PY2'
