@@ -13,8 +13,16 @@
 先看汇总：工具调用率是不是 0、平均轮数、acc；再用 ``--show`` 挑几条肉眼过一遍：
 ``<tool_call>`` 后面有没有 ``<tool_response>``、observation 有没有被第二轮 assistant 用上。
 
+Day 32 要看的三个指标（ReTool §3.3 的做法）也在这里算：
+
+- **执行成功率**：数 observation 头里的 ``exit_code=``（0 算成功，非 0 或 ``timed_out=True`` 算失败）；
+- **首次调用位置**：首个 ``<tool_call>`` 的起点 / 全部输出字符数，越小说明越早开始用工具；
+- **按 acc 分层**：把长度和执行成功率拆成「答对 / 答错」两组——只看总均值分不清「效率提升」
+  和「提前放弃」（见 notes/day31.md §5.2.2）。
+
 注意：这里数出来的 ``tool_calls`` 是**文本里**的 ``<tool_call>`` 个数，和训练日志里
-``tool_calls`` 指标口径可能差一点（解析失败的那次调用也会被数到），够冒烟用。
+``tool_calls`` 指标口径可能差一点（解析失败的那次调用也会被数到），够冒烟用。位置是**字符**
+口径而不是 token 口径（dump 里没有 token 对齐信息），跨模型不可比、看自己的趋势够用。
 """
 
 from __future__ import annotations
@@ -22,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -29,6 +38,9 @@ TOOL_CALL_RE = re.compile(r"<tool_call>")
 TOOL_RESPONSE_RE = re.compile(r"<tool_response>")
 ASSISTANT_HEADER_RE = re.compile(r"<\|im_start\|>assistant")
 LEGACY_ASSISTANT_RE = re.compile(r"^assistant$", re.MULTILINE)
+# format_observation 的头：``python exit_code=0 duration=0.04s`` 或 ``python timed_out=True ...``
+OBS_HEADER_RE = re.compile(r"python (?:exit_code=(-?\d+)|timed_out=True)")
+TOOL_CALL_SPAN_RE = re.compile(r"<tool_call>.*?</tool_call>", re.DOTALL)
 
 
 def parse_args() -> argparse.Namespace:
@@ -82,7 +94,46 @@ def count_assistant_turns(output: str) -> int:
 
 
 def has_observation(output: str) -> bool:
-    return bool(TOOL_RESPONSE_RE.search(output)) or "\ntool\n" in output
+    """有没有工具返回。verl 的 chat template 会包 ``<tool_response>``，我们的
+    :func:`format_observation` 自带 ``<observation>``，两种都算。"""
+    return (
+        bool(TOOL_RESPONSE_RE.search(output))
+        or "<observation>" in output
+        or "\ntool\n" in output
+    )
+
+
+def tool_outcomes(output: str) -> list[bool]:
+    """按出现顺序返回每次工具执行的成败（True 成功 / False 失败或超时）。
+
+    只认 observation 头里的 ``exit_code=`` 和 ``timed_out=``；落在 ``<tool_call>`` 块里的
+    同名文本（模型自己打印的字符串）不算，否则会把「模型说要跑什么」误当成执行结果。
+    """
+    spans = [match.span() for match in TOOL_CALL_SPAN_RE.finditer(output)]
+    outcomes: list[bool] = []
+    for match in OBS_HEADER_RE.finditer(output):
+        if any(start <= match.start() < end for start, end in spans):
+            continue
+        outcomes.append(match.group(1) == "0")
+    return outcomes
+
+
+def success_counts(records: list[dict]) -> tuple[int, int]:
+    """(成功执行次数, 总执行次数)。"""
+    outcomes = [ok for record in records for ok in tool_outcomes(record.get("output", ""))]
+    return sum(1 for ok in outcomes if ok), len(outcomes)
+
+
+def trajectories_with_success(records: list[dict]) -> int:
+    return sum(1 for record in records if any(tool_outcomes(record.get("output", ""))))
+
+
+def first_call_position(output: str) -> float | None:
+    """首个 ``<tool_call>`` 的相对位置（字符口径），没有调用返回 None。"""
+    index = output.find("<tool_call>")
+    if index < 0 or not output:
+        return None
+    return index / len(output)
 
 
 def accuracy_of(record: dict) -> float | None:
@@ -97,6 +148,20 @@ def accuracy_of(record: dict) -> float | None:
 
 def mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
+
+
+def rate(numerator: int, denominator: int) -> str:
+    if not denominator:
+        return f"{numerator}/0"
+    return f"{numerator}/{denominator} ({numerator / denominator:.1%})"
+
+
+def positions_of(records: list[dict]) -> list[float]:
+    return [
+        value
+        for record in records
+        if (value := first_call_position(record.get("output", ""))) is not None
+    ]
 
 
 def print_summary(records: list[dict]) -> None:
@@ -115,10 +180,75 @@ def print_summary(records: list[dict]) -> None:
     print(f"observation 出现在轨迹里的样本: {observations}  平均 assistant 轮数: {mean(turns):.2f}")
     if accs:
         print(f"acc: {mean(accs):.1%}  (有 acc 字段的 {len(accs)} 条)")
+
+    ok, total = success_counts(records)
+    print(
+        f"工具执行成功: {rate(ok, total)}   至少一次成功的轨迹: "
+        f"{rate(trajectories_with_success(records), len(records))}"
+    )
+    positions = positions_of(records)
+    if positions:
+        print(
+            f"首次调用位置: 中位 {statistics.median(positions):.2f}  均值 {mean(positions):.2f}"
+            "（<tool_call> 起点/总字符数，越小越早）"
+        )
+
     if with_tool == 0:
         print("!!! 一条工具调用都没有：先查 tool_config_path / PYTHONPATH / hermes 解析器")
     elif observations < with_tool:
         print("!!! 有 <tool_call> 但没有 <tool_response>：工具执行或解析可能失败")
+    elif total and ok == 0:
+        print("!!! 有 observation 但一次都没跑通：看 stderr，可能是代码或沙箱的问题")
+
+
+def print_layering(records: list[dict]) -> None:
+    """按答对/答错分组看长度和执行成功率（ReTool §3.3 的做法，Day 32 用）。"""
+    groups: dict[str, list[dict]] = {"答对": [], "答错": []}
+    for record in records:
+        acc = accuracy_of(record)
+        if acc is None:
+            continue
+        groups["答对" if acc >= 1.0 else "答错"].append(record)
+    if not groups["答对"] or not groups["答错"]:
+        return
+
+    print("按 acc 分层：")
+    for name, group in groups.items():
+        lengths = [len(record.get("output", "")) for record in group]
+        ok, total = success_counts(group)
+        calls = mean([count_tool_calls(record.get("output", "")) for record in group])
+        print(
+            f"  {name}: n={len(group)}  平均 {mean(lengths):.0f} 字符  调用 {calls:.2f} 次/条"
+            f"  执行成功 {rate(ok, total)}"
+        )
+
+
+def print_step_table(records: list[dict]) -> None:
+    """多条 step 时打趋势表：长度、调用率、执行成功率、首次调用位置、acc。"""
+    steps = sorted({record.get("step") for record in records if record.get("step") is not None})
+    if len(steps) < 2:
+        return
+
+    header = f"  {'step':>5} {'n':>4} {'call%':>6} {'calls':>6} {'exec%':>6} {'first':>6} {'acc%':>6} {'chars':>6}"
+    print("按 step（call%=有调用的样本占比，exec%=执行成功率，first=首次调用位置）：")
+    print(header)
+    for step in steps:
+        group = [record for record in records if record.get("step") == step]
+        calls = [count_tool_calls(record.get("output", "")) for record in group]
+        ok, total = success_counts(group)
+        positions = positions_of(group)
+        accs = [value for record in group if (value := accuracy_of(record)) is not None]
+        lengths = [len(record.get("output", "")) for record in group]
+        call_ratio = sum(1 for count in calls if count > 0) / len(group)
+        exec_ratio = ok / total if total else float("nan")
+        first = statistics.median(positions) if positions else float("nan")
+        acc_ratio = mean(accs) if accs else float("nan")
+        print(
+            f"  {step:>5} {len(group):>4} {call_ratio:>6.1%}"
+            f" {mean(calls):>6.2f} {exec_ratio:>6.1%}"
+            f" {first:>6.2f} {acc_ratio:>6.1%}"
+            f" {mean(lengths):>6.0f}"
+        )
 
 
 def print_record(record: dict, index: int, max_chars: int) -> None:
@@ -148,6 +278,8 @@ def main() -> int:
         return 1
 
     print_summary(records)
+    print_layering(records)
+    print_step_table(records)
     for index, record in enumerate(records[: args.show], 1):
         print_record(record, index, args.max_chars)
     return 0
