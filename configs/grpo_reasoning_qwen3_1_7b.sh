@@ -26,6 +26,16 @@ MICRO_BS=${MICRO_BS:-1}
 PROJECT=${PROJECT:-agentic-rl}
 EXPERIMENT=${EXPERIMENT:-grpo_reasoning_qwen3_1.7b}
 
+# 有些 VM 上 torch 2.11 的 libuv TCPStore 会在 rendezvous 阶段挂死（2026-11-15 在 2×5090
+# 上：4 个 worker 卡在 init_process_group 十分钟，MASTER_PORT 一直没人 listen）。
+# 关掉 libuv、回退到普通 socket 实现即可；单卡也设，避免下次换机器再踩。
+export USE_LIBUV=${USE_LIBUV:-0}
+# torchrun 会把 TORCHELASTIC_USE_AGENT_STORE=True 传给子进程，这个变量又被 Ray worker
+# 继承；于是 verl 在 Ray 里调 init_process_group 时，torch 以为要连 elastic agent 的
+# TCPStore（is_master=False），而那个服务只存在于 torchrun 自己的 agent 上，按 verl 给的
+# MASTER_PORT 根本没人监听 → 4 个 worker 全部卡死在 _create_c10d_store（2026-11-15 实测）。
+# 置 False 让它走「rank 0 自己当 master」的经典路径。
+export TORCHELASTIC_USE_AGENT_STORE=False
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export PYTHONUNBUFFERED=1
 # 多卡 FSDP/TP 走 PCIe（4090 无 NVLink），关掉 P2P 更稳
@@ -67,6 +77,7 @@ ${PYTHON:-python3} -m verl.trainer.main_ppo \
   actor_rollout_ref.rollout.temperature=${TEMPERATURE:-0.7} \
   actor_rollout_ref.rollout.top_p=${TOP_P:-0.8} \
   actor_rollout_ref.rollout.tensor_model_parallel_size=${TP:-1} \
+  actor_rollout_ref.rollout.max_model_len=2048 \
   actor_rollout_ref.rollout.gpu_memory_utilization=${ROLLOUT_GPU_MEM:-0.4} \
   actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8 \
   actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=8 \

@@ -63,3 +63,22 @@ def test_write_parquet_roundtrip(tmp_path):
     rows = pq.read_table(path).to_pylist()
     assert rows[0]["extra_info"]["need_tools_kwargs"] is True
     assert rows[0]["prompt"][0]["content"] == REACT_TOOL_SYSTEM_PROMPT
+
+
+def test_rewrite_cot_parquet_avoids_network(tmp_path):
+    """盘上已有 CoT 版时只做改造：prompt 换掉、tools_kwargs 补上、index 不动。"""
+    from agentic_rl.data.math_datasets import build_records
+
+    src = tmp_path / "gsm8k_train.parquet"
+    write_parquet(build_records(ROWS, "gsm8k"), src)
+
+    out = to_tool_parquet("gsm8k", tmp_path, from_cot=src)
+    assert out.name == "gsm8k_train_tool.parquet"
+    rows = pq.read_table(out).to_pylist()
+    assert rows[0]["prompt"][0]["content"] == REACT_TOOL_SYSTEM_PROMPT
+    assert rows[0]["prompt"][1]["role"] == "user"
+    assert rows[0]["extra_info"]["need_tools_kwargs"] is True
+    assert "python" in rows[0]["extra_info"]["tools_kwargs"]
+    # index 与 ground_truth 必须原样保留（GRPO 用它分组、reward 用它判分）
+    assert [row["extra_info"]["index"] for row in rows] == [0, 1]
+    assert rows[0]["reward_model"]["ground_truth"] == "72"

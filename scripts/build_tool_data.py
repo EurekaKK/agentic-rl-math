@@ -6,6 +6,9 @@
 
 输出 ``gsm8k_train_tool.parquet`` / ``math_train_tool.parquet``：和 CoT 版唯一的区别是
 system prompt 换成工具版、``extra_info`` 里带上 ``tools_kwargs``。
+
+``--out-dir`` 里有 CoT 版（``gsm8k_train.parquet``）时**直接改造它，不下载数据集**：
+云上重跑时下载常断（``IncompleteRead``），而 CoT 包已经在盘上。
 """
 
 from __future__ import annotations
@@ -36,13 +39,15 @@ def main() -> int:
     os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
     names = list(DATA_SOURCES) if args.dataset == "all" else [args.dataset]
+    out_dir = Path(args.out_dir)
     for name in names:
         path = to_tool_parquet(
             name,
-            Path(args.out_dir),
+            out_dir,
             split=args.split,
             limit=args.limit if name == "math" else None,
             seed=args.seed,
+            from_cot=out_dir / f"{name}_{args.split}.parquet",
         )
         print(f"{name}: {path} ({path.stat().st_size / 2**20:.2f} MB)")
     return 0

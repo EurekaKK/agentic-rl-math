@@ -67,8 +67,21 @@ def to_tool_parquet(
     limit: int | None = None,
     seed: int = 42,
     tools_kwargs: dict[str, Any] | None = None,
+    from_cot: str | Path | None = None,
 ) -> Path:
-    """加载 + 转换 + 落盘，文件名 ``{dataset}_{split}_tool.parquet``。"""
+    """加载 + 转换 + 落盘，文件名 ``{dataset}_{split}_tool.parquet``。
+
+    ``from_cot`` 给了且文件存在时，直接拿 Day 23 已经生成好的 CoT 版 parquet 改造，
+    不碰网络：云上重跑时数据集下载经常断（``http.client.IncompleteRead``），而
+    CoT 包在盘上、内容完全等价。
+    """
+    if from_cot is not None and Path(from_cot).exists():
+        return rewrite_cot_parquet(
+            Path(from_cot),
+            Path(out_dir) / f"{dataset}_{split}_tool.parquet",
+            tools_kwargs=tools_kwargs,
+        )
+
     if dataset == "gsm8k":
         rows = load_gsm8k(split)
     elif dataset == "math":
@@ -80,3 +93,28 @@ def to_tool_parquet(
     if limit is not None:
         records = records[:limit]
     return write_parquet(records, Path(out_dir) / f"{dataset}_{split}_tool.parquet")
+
+
+def rewrite_cot_parquet(
+    src: str | Path,
+    dst: str | Path,
+    *,
+    tools_kwargs: dict[str, Any] | None = None,
+) -> Path:
+    """把 CoT 版 parquet 改造成工具版：只换 system prompt、补 ``tools_kwargs``。
+
+    ``index`` 不动——它决定 GRPO 的组内分组，训练和评测两侧必须一致。
+    """
+    import pyarrow.parquet as pq
+
+    records: list[dict[str, Any]] = []
+    for row in pq.read_table(Path(src)).to_pylist():
+        prompt = [dict(message) for message in row["prompt"]]
+        if not prompt or prompt[0].get("role") != "system":
+            raise ValueError(f"{src}: 第一条消息不是 system，格式不对")
+        prompt[0] = {"role": "system", "content": REACT_TOOL_SYSTEM_PROMPT}
+        extra_info = dict(row["extra_info"])
+        extra_info["need_tools_kwargs"] = True
+        extra_info["tools_kwargs"] = tools_kwargs or default_tools_kwargs()
+        records.append({**row, "prompt": prompt, "extra_info": extra_info})
+    return write_parquet(records, Path(dst))
