@@ -70,6 +70,10 @@ else
   LAUNCH=("${PYTHON:-python3}" -m verl.trainer.main_ppo)
 fi
 
+# 注意：下面这个参数列表里**不能放注释行**。`\` 续行后接 `#` 会把后面整条逻辑行吃掉，
+# 参数从那里被截断（verl 掉回默认 n_gpus_per_node=8，报 "desired GPUs 8"）。
+# max_model_len=4096：Qwen3 默认 max_position=40960，vLLM 会按它预留 KV，
+# 我们最长 1024+2048，不设的话小显存机器直接 "KV cache is needed 4.38GiB > available"。
 "${LAUNCH[@]}" \
   '++ray_kwargs.ray_init.runtime_env.env_vars.TORCHELASTIC_USE_AGENT_STORE="False"' \
   ++ray_kwargs.ray_init.object_store_memory=2000000000 \
@@ -108,8 +112,6 @@ fi
   actor_rollout_ref.rollout.top_p="${TOP_P}" \
   actor_rollout_ref.rollout.tensor_model_parallel_size="${TP}" \
   actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_MEM}" \
-  # Qwen3 默认 max_position=40960，vLLM 会按它预留 KV；我们最长 1024+2048，
-  # 不设的话小显存机器直接 "KV cache is needed 4.38GiB > available" 起不来。
   actor_rollout_ref.rollout.max_model_len=4096 \
   actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8 \
   actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=8 \

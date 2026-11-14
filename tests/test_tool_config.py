@@ -78,3 +78,56 @@ def test_agent_loop_debug_config_registers_target():
     entry = data[0]
     assert entry["name"] == "tool_agent_debug"
     assert entry["_target_"] == "agentic_rl.tools.debug_agent_loop.MaskDebugToolAgentLoop"
+
+
+def _rendered_args(script: Path) -> list[str]:
+    """把启动脚本的参数列表 dry-run 出来（PYTHON=echo NGPU=1），不启动训练。"""
+    import os
+    import subprocess
+
+    env = {**os.environ, "PYTHON": "echo", "NGPU": "1"}
+    out = subprocess.run(
+        ["bash", str(script)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=script.parents[1],
+        check=False,
+    )
+    return out.stdout.split()
+
+
+def test_grpo_scripts_render_full_argument_list():
+    """续行里的注释会把参数列表从那里截断（2026-11-15 踩过：verl 掉回 n_gpus_per_node=8）。
+
+    这里守住两件事：脚本能渲染出参数、并且渲染结果里确实带上了最后面的 trainer.* 参数。
+    """
+    root = Path(__file__).resolve().parents[1]
+    for name, required in [
+        ("grpo_tool_qwen3_1_7b.sh", ["trainer.n_gpus_per_node=1", "trainer.total_training_steps=300"]),
+        ("grpo_reasoning_qwen3_1_7b.sh", ["trainer.n_gpus_per_node=1"]),
+    ]:
+        args = _rendered_args(root / "configs" / name)
+        assert len(args) > 50, f"{name} 只渲染出 {len(args)} 个参数，参数列表被截断了"
+        for item in required:
+            assert item in args, f"{name} 缺 {item}"
+
+
+def test_no_comment_inside_continued_argument_list():
+    """参数列表里不能出现以 # 开头的行：`\\` 续行后接 `#` 会把后面整条逻辑行吃掉。"""
+    root = Path(__file__).resolve().parents[1] / "configs"
+    for name in ("grpo_tool_qwen3_1_7b.sh", "grpo_reasoning_qwen3_1_7b.sh"):
+        lines = (root / name).read_text().splitlines()
+        # 取最后一处：脚本里先定义 LAUNCH 数组（也含 verl.trainer.main_ppo 字样），
+        # 真正调用在后面。
+        start = max(
+            i
+            for i, line in enumerate(lines)
+            if "verl.trainer.main_ppo" in line or line.startswith('"${LAUNCH[@]}"')
+        )
+        commented = [
+            (offset, line)
+            for offset, line in enumerate(lines[start + 1 :], start + 2)
+            if line.lstrip().startswith("#")
+        ]
+        assert commented == [], f"{name} 参数列表里有注释行（会截断参数）: {commented[:2]}"

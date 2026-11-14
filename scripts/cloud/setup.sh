@@ -124,10 +124,29 @@ assert torch.cuda.is_available(), "torch 看不到 GPU"
 # sm_120（5090）这类新卡如果 wheel 里没有对应 kernel，import 能过、跑起来才报
 # "no kernel image is available"，先把能力号和编译架构打出来。
 cap = torch.cuda.get_device_capability(0)
+archs = torch.cuda.get_arch_list()
 print(f"gpu0 {torch.cuda.get_device_name(0)} sm_{cap[0]}{cap[1]}")
-print(f"arch_list: {torch.cuda.get_arch_list()}")
-assert f"sm_{cap[0]}{cap[1]}" in torch.cuda.get_arch_list(), \
-    f"torch wheel 不含 sm_{cap[0]}{cap[1]}，换 TORCH_CUDA（cu128/cu130）重装"
+print(f"arch_list: {archs}")
+
+
+def compatible(arch_list, target):
+    """CUDA 的 minor 版本向前兼容：sm_86 的 cubin 能跑在 sm_89（4090）上。
+
+    所以别只查完全相等 —— cu130 的 wheel 没有 sm_89，但有 sm_86，
+    4090 正是靠它跑起来的（2026-11-15 实测）。
+    """
+    for item in arch_list:
+        if not item.startswith("sm_"):
+            continue
+        major, minor = int(item[3]), int(item[4:])
+        if major == target[0] and minor <= target[1]:
+            return item
+    return None
+
+
+match = compatible(archs, cap)
+assert match, f"torch wheel 不含可跑 sm_{cap[0]}{cap[1]} 的 kernel，换 TORCH_CUDA 重装"
+print(f"用 {match} 的 kernel 跑 sm_{cap[0]}{cap[1]}")
 PY2
 "${VENV}/bin/python" -c "import verl; print('verl import ok')" 2>/dev/null || \
   echo "!! verl import 失败，冒烟时按报错补依赖"
