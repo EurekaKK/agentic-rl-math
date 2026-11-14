@@ -483,3 +483,53 @@ bash scripts/cloud/day31.sh            # 2 步冒烟 + mask-debug + 轨迹
 ```
 
 盘上已装好的 venv 不能跨机器/镜像复用，换机器要重跑 setup（约 30–40 分钟，多为下载时间）。
+
+## 7. 上机记录：2×4090 48G（2026-11-15 凌晨）
+
+机器：共绩/智星云 2×RTX 4090 PLUS 48G、驱动 595.84（CUDA 13.2）、32 核、**94GB 内存**、
+196GB 根盘。SSH 别名 `zhixing-2x4090`。
+
+### 结论
+
+**冒烟跑到了「第 1 步 rollout 完成、dump 落盘」，但 actor update 阶段仍然 OOM，正式训练没启动。**
+02:34 一次（batch 32）、02:47 一次（batch 16）都是内核 OOM 杀掉 `ray::WorkerDict`，
+之后整机失联（sshd 卡在 banner exchange），只能到控制台重启。
+
+内存画像（`mem_monitor.log`，rollout 阶段）：`ray::WorkerDict` ×4 各约 **7GB** 常驻（actor 2 + ref 2），
+加 vLLM TP worker、ray 共享内存，稳态 ~59GB；update 阶段冲到 90GB+ 就死。
+7GB/worker 远超 1.7B bf16 权重（3.4GB），怀疑还有一份 fp32 master / 优化器状态驻留主机内存。
+
+### 第 1 步 rollout 的真实数字（`inspect_tool_rollout.py`，128 条 = 16 prompt × 8）
+
+| 指标 | 数值 |
+|---|---|
+| 有工具调用的样本 | **94.5%**（121/128） |
+| 平均调用次数 | 1.65 次/条 |
+| **执行成功率** | **61.6%**（114/185），至少一次成功 78.9% |
+| 首次调用位置（中位） | **0.00** —— 一上来就调工具，几乎不先推理 |
+| acc（T=0.7 采样，GSM8K+MATH 混合） | 14.8% |
+| 答对组 | 19 条，长度 359 字符，执行成功 **100%** |
+| 答错组 | 109 条，长度 1293 字符，执行成功 **57.2%** |
+
+两个立即可见的问题：
+
+1. **模型大量写 numpy**（`import numpy as np`），沙箱只有标准库 → ModuleNotFoundError /
+   反复重写 / 5s 超时（`tool_time=5.00s`、`15.01s`）。prompt 里明明写了 stdlib only。
+2. **response 频繁撞 2048 上限**（`response=2048 tok` 多条）→ 截断、没 `\boxed{}`、acc 低。
+   `max_response_length` 需要 3072。
+
+### 下次的排查顺序（不超过 30 分钟）
+
+1. 先看 verl 的 FSDP 默认：`actor_rollout_ref.actor.fsdp_config.param_offload` /
+   `optimizer_offload` 是不是 true（是的话显式关掉，让优化器状态留在显存）。
+2. 或者直接单卡跑（NGPU=1 TP=1）：worker 数从 4 降到 2，主机内存减半；
+   48G 显存要装 27GB 优化器状态 + vLLM，`gpu_memory_utilization` 降到 0.25。
+3. 再不行就换 128GB 内存的机器 —— 1.7B 的 GRPO + 多轮工具在 94GB 上 OOM 不正常，
+   但先把上面两条验完再花钱。
+
+### 收尾
+
+- 已把 `/root/results/rollout_dumps/1.jsonl`（373KB，128 条轨迹）和全部日志拉回本地：
+  `results/rollout_dumps/`、`results/logs_day31_4090/`。
+- 没有 checkpoint（一个 update 都没完成）。
+- 实例在 03:43:56 到期（到期删除磁盘），不再续费。

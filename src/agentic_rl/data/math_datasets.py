@@ -40,23 +40,47 @@ DATA_SOURCES = {"gsm8k": GSM8K_DATASET, "math": MATH_DATASET}
 MAX_QUESTION_CHARS = 1200
 
 
-def _read_remote_parquet(repo: str, path: str) -> list[dict]:
+def _read_remote_parquet(repo: str, path: str, *, retries: int = 4) -> list[dict]:
     """直接从镜像下载 parquet 并用 pyarrow 读，绕开 ``datasets`` 库。
 
     原因：``datasets.load_dataset`` 会先访问 Hub 的 API（镜像上常被限流/不通），
     而 ``/datasets/<repo>/resolve/main/<path>`` 是普通文件下载，稳定得多。
     镜像地址用 ``HF_ENDPOINT`` 覆盖，默认 ``https://hf-mirror.com``。
+
+    国内镜像经常半路断流（``http.client.IncompleteRead``，实测 2026-11-14 两台机器都中招），
+    所以带指数退避重试，并把下成功的文件缓存在 ``~/.cache/agentic_rl``：
+    同一台机器重复构建数据时不再联网，换机器时可以先把缓存拷过去。
     """
     import io
     import os
+    import time
     import urllib.request
+    from pathlib import Path
 
     import pyarrow.parquet as pq
 
+    cache_dir = Path(os.environ.get("AGENTIC_RL_CACHE_DIR", Path.home() / ".cache" / "agentic_rl"))
+    cache = cache_dir / f"{repo.replace('/', '_')}_{Path(path).name}"
+    if cache.exists():
+        return pq.read_table(cache).to_pylist()
+
     base = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com").rstrip("/")
     url = f"{base}/datasets/{repo}/resolve/main/{path}"
-    with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310 - 固定镜像
-        payload = response.read()
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310 - 固定镜像
+                payload = response.read()
+            break
+        except Exception as exc:  # IncompleteRead / 超时 / 5xx 都重试
+            last_error = exc
+            if attempt + 1 < retries:
+                time.sleep(2**attempt)
+    else:
+        raise RuntimeError(f"下载 {url} 失败（{retries} 次）：{last_error}") from last_error
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache.write_bytes(payload)
     return pq.read_table(io.BytesIO(payload)).to_pylist()
 
 
