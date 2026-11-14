@@ -44,6 +44,24 @@ MAX_TOOL_RESPONSE_TOKENS=${MAX_TOOL_RESPONSE_TOKENS:-400}
 # 工具类要能被 import（class_name 是完整模块路径）
 export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${REPO_ROOT}/src"
 export TOKENIZERS_PARALLELISM=true
+# 有些 VM 上 torch 2.11 的 libuv TCPStore 会在 rendezvous 阶段挂死（2026-11-15 在 2×5090
+# 上：4 个 worker 卡在 init_process_group 十分钟，MASTER_PORT 一直没人 listen）。
+# 关掉 libuv、回退到普通 socket 实现即可；单卡也设，避免下次换机器再踩。
+export USE_LIBUV=${USE_LIBUV:-0}
+# torchrun 会把 TORCHELASTIC_USE_AGENT_STORE=True 传给子进程，这个变量又被 Ray worker
+# 继承；于是 verl 在 Ray 里调 init_process_group 时，torch 以为要连 elastic agent 的
+# TCPStore（is_master=False），而那个服务只存在于 torchrun 自己的 agent 上，按 verl 给的
+# MASTER_PORT 根本没人监听 → 4 个 worker 全部卡死在 _create_c10d_store（2026-11-15 实测）。
+# 置 False 让它走「rank 0 自己当 master」的经典路径。
+export TORCHELASTIC_USE_AGENT_STORE=False
+# 31GB 内存的机器上 Ray 的 OOM killer 会在 worker 加载模型时误杀 actor（2026-11-15 实测
+# OutOfMemoryError），关掉监控阈值让它别杀；object_store 默认吃 30% 内存，也压到 2GB。
+export RAY_memory_monitor_refresh_ms=${RAY_memory_monitor_refresh_ms:-0}
+# Ray 默认给每个 actor 设 CUDA_VISIBLE_DEVICES=<它分到的那张卡>，actor 里只有 device 0；
+# 但 verl 的 FSDP engine 用组内 local_rank 去 set_device(1) → "invalid device ordinal"
+# （2026-11-15 在 2×5090 上实测）。让 Ray 不要改这个变量，actor 就能看到全部卡、
+# local_rank 直接对物理卡号。
+export RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1
 
 # 多卡要用 torchrun 起（FSDP 分片靠 RANK/WORLD_SIZE）；单卡直接 python -m。
 if [ "${NGPU}" -gt 1 ]; then
@@ -53,6 +71,8 @@ else
 fi
 
 "${LAUNCH[@]}" \
+  '++ray_kwargs.ray_init.runtime_env.env_vars.TORCHELASTIC_USE_AGENT_STORE="False"' \
+  ++ray_kwargs.ray_init.object_store_memory=2000000000 \
   algorithm.adv_estimator=grpo \
   algorithm.norm_adv_by_std_in_grpo=true \
   algorithm.use_kl_in_reward=false \
@@ -88,6 +108,9 @@ fi
   actor_rollout_ref.rollout.top_p="${TOP_P}" \
   actor_rollout_ref.rollout.tensor_model_parallel_size="${TP}" \
   actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_MEM}" \
+  # Qwen3 默认 max_position=40960，vLLM 会按它预留 KV；我们最长 1024+2048，
+  # 不设的话小显存机器直接 "KV cache is needed 4.38GiB > available" 起不来。
+  actor_rollout_ref.rollout.max_model_len=4096 \
   actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8 \
   actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=8 \
   actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=16384 \

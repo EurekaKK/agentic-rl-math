@@ -416,3 +416,70 @@ KL 0.0009 → 0.058（涨 64 倍）；续跑改 0.01，熵从 0.031 回升到 0.
 | 1 | 变短+acc 不降=好，变短+acc 掉=放弃 | 缺分层，acc 噪声 | 按对/错组拆长度 + 调用次数 + 首次调用位置 + 格式分 |
 | 2 | 加了执行成功奖励导致会调不会答 | **前提错**：主实验工具奖励恒为 0 | 按 acc 分层看成功率 + 代码内容 + 首次调用位置 + 排除口径 |
 | 3 | KL 差异不懂 | 概念没建立 | critic 有无（根因）+ 初始化与步数 + 任务区分度；别抄系数看曲线 |
+
+## 6. 上机记录：2×5090（2026-11-14 夜 → 11-15 凌晨）
+
+机器：智星云 2×RTX 5090 32GB、驱动 595.84（CUDA 13.2）、16 vCPU、**31GB 内存**、196GB 根盘
+（**没有独立数据盘**）。SSH 别名 `zhixing-2x5090`（180.127.11.177:27812）。
+
+### 结论先说
+
+**冒烟没跑通，正式训练没启动。** 卡在内存：31GB 装不下 actor + ref + vLLM 三份权重，
+01:07 内核直接 OOM kill 掉一个 `ray::WorkerDict`（anon-rss 8.6GB）：
+`out_of_memory: Killed process (ray::WorkerDict)`。AGENTS.md 里「至少 16 核 / 48GB」这条是对的，
+这台机器不满足。
+
+环境本身已经装好并留在盘上（重启可复用）：venv 9.6G、模型 3.8G、数据与 parquet 齐全，
+`torch 2.11.0+cu130 / vllm 0.24.0 / verl 0.9.1`，`arch_list` 含 sm_120，单卡 matmul 正常。
+
+### 顺手修掉的 8 个真问题（都已进代码）
+
+1. **`sync.sh` 把 `src/agentic_rl/data/` 也排掉了**：bsdtar 的 `--exclude=data` 匹配**任意一层**
+   路径，云上直接 `ModuleNotFoundError: No module named 'agentic_rl.data'`。改成「先列顶层条目
+   再喂给 tar」，并加包内自检。
+2. **新盘没有 verl 仓库**：`setup.sh` 原来假设 `${ROOT}/verl` 已存在。改成自动下载
+   codeload 的 v0.9.1 tarball（GitHub `git clone` 在这台机器上只有几十 KB/s，2.6MB 能卡十分钟）；
+   版本号读 `verl/version/version`，没有 `.git` 也能装。
+3. **缺 `datasets`**：`verl.trainer.main_ppo` 启动即报 `No module named 'datasets'`，加进 setup 依赖，
+   并把自检 import 里带上它。
+4. **缺 `python3.12-dev`**：triton 要编 `cuda_utils.c`，报 `Python.h: No such file or directory`。
+   已加进 apt 列表。
+5. **MATH-500 下载挂死**：hf-mirror 这个文件卡住十分钟只下到 24KB。改从 ModelScope
+   （`AI-ModelScope/MATH-500`，900KB/s），并加「行数 < 400 就退出」的校验，避免静默截断。
+6. **torch 的 rendezvous 永久挂死**（最坑的一个）：`torchrun` 会给子进程设
+   `TORCHELASTIC_USE_AGENT_STORE=True`，这个变量又被 Ray worker 继承；于是 verl 在 worker 里
+   `init_process_group` 时 torch 走「我是客户端，去连 elastic agent 的 TCPStore」分支
+   （`rendezvous.py:190`，`is_master=False`），而那个服务只存在于 torchrun 自己的 agent 上，
+   按 verl 给的 MASTER_PORT 根本没人监听 → 4 个 worker 全部卡在 `_create_c10d_store`，
+   GPU 一点不占、日志也不报错。定位方法：`py-spy dump --locals` 看栈 + 看
+   `/proc/<pid>/environ`。修法：`export TORCHELASTIC_USE_AGENT_STORE=False`，并用
+   `++ray_kwargs.ray_init.runtime_env.env_vars.TORCHELASTIC_USE_AGENT_STORE="False"` 覆盖进 actor。
+7. **Ray 的 OOM killer 误杀 actor**（31GB 上）：`RayTaskError(OutOfMemoryError)`。按 A800 的老经验
+   设 `RAY_memory_monitor_refresh_ms=0`，并把 object store 压到 2GB。
+8. **`invalid device ordinal`**：Ray 默认给每个 actor 设 `CUDA_VISIBLE_DEVICES=<单卡>`，actor 里只有
+   device 0，但 verl 的 FSDP engine 用组内 local_rank 去 `set_device(1)`。修法：
+   `export RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1`。
+9. **vLLM 起不来**：Qwen3 的 `max_position_embeddings=40960`，vLLM 按它预留 KV cache
+   （4.38GiB > 3.81GiB）。我们的序列最长 1024+2048，加
+   `actor_rollout_ref.rollout.max_model_len=4096`（纯推理版 2048）。
+
+### 还没解决的问题
+
+- **31GB 内存**：2 卡 FSDP（actor+ref 两个 worker group，各 2 个进程）+ vLLM TP=2 同时驻留
+  ≈ 4×3.4GB 权重 + 优化器/上下文，内核 OOM。换 48GB（16 核 / 48G）应该够，64GB 更稳。
+- 换到 48GB 后如果还报 `Total available GPUs 2.0 is less than total desired GPUs 8`，
+  说明 `resource_pool_spec` 被拆成了多份（4 个池 × 2 卡）：打印
+  `ResourcePoolManager` 收到的 spec，检查 `reward.reward_model.enable_resource_pool` 等开关。
+- 单卡路径（NGPU=1 TP=1 ROLLOUT_GPU_MEM=0.25）在修掉 triton/KV cache 之后没再验证；
+  32GB 单卡要跑 actor 的 fp32 优化器状态（约 20GB）会很紧，可能要开 param/optimizer offload，
+  但 offload 吃内存，和 31GB 的瓶颈叠加，不划算。
+
+### 下次开机的顺序（换 48GB 机器）
+
+```bash
+bash scripts/cloud/sync.sh <别名>      # 代码（含本轮修复）
+bash scripts/cloud/setup.sh            # 盘保留时 1–2 分钟
+bash scripts/cloud/day31.sh            # 2 步冒烟 + mask-debug + 轨迹
+```
+
+盘上已装好的 venv 不能跨机器/镜像复用，换机器要重跑 setup（约 30–40 分钟，多为下载时间）。

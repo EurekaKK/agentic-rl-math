@@ -33,7 +33,8 @@ fi
 free -g | head -2
 MEM_GB=$(free -g | awk '/^Mem:/{print $2}')
 if [ "${MEM_GB}" -lt 40 ]; then
-  echo "!! 只有 ${MEM_GB}GB 内存：智星云最高 16 核/48G，低于 40G 不要跑 GRPO（评测可以）"
+  echo "!! 只有 ${MEM_GB}GB 内存：GRPO 要同时跑 FSDP actor/ref + vLLM，容易 OOM。"
+  echo "   32GB 这类机器先降 batch（64→32）、dataloader_num_workers=0，盯 RSS 再往上加"
 fi
 df -h / | tail -1
 nproc
@@ -43,17 +44,37 @@ for cmd in curl git tmux aria2c ninja; do
   command -v "${cmd}" >/dev/null || {
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-      curl git tmux aria2 ninja-build build-essential python3-pip python3.12-venv
+      curl git tmux aria2 ninja-build build-essential python3-pip python3.12-venv python3.12-dev
     break
   }
 done
 
 echo "== Python 环境 =="
+# verl 本体是一个仓库（要用 ``--no-deps -e`` 装，锁住 v0.9.1）。新盘上先下源码。
+# 用 codeload 的 tarball 而不是 git clone：GitHub clone 在国内这台机器上只有几十 KB/s，
+# 2.6MB 的源码包能卡 10 分钟；tarball 走同一个域名但快得多。版本号读的是
+# ``verl/version/version`` 文件，没有 .git 也能装。
+if [ ! -d "${ROOT}/verl" ]; then
+  echo "下载 verl v0.9.1 源码"
+  TMP_VERL=$(mktemp -d)
+  if curl -sL --retry 3 -m 300 \
+      -o "${TMP_VERL}/verl.tgz" \
+      "https://codeload.github.com/volcengine/verl/tar.gz/refs/tags/v0.9.1"; then
+    tar -xzf "${TMP_VERL}/verl.tgz" -C "${TMP_VERL}"
+    mv "${TMP_VERL}/verl-0.9.1" "${ROOT}/verl"
+  else
+    echo "tarball 失败，回退到 git clone"
+    git clone --depth 1 --branch v0.9.1 https://github.com/volcengine/verl "${ROOT}/verl"
+  fi
+  rm -rf "${TMP_VERL}"
+fi
+cat "${ROOT}/verl/verl/version/version" 2>/dev/null || true
+
 # 盘上已经装好的话直接跳过（保留实例/数据盘时，第二次开机应该几秒过）
 if "${VENV}/bin/python" -c \
-  "import torch, vllm, verl, sympy, pyarrow, ray; assert torch.cuda.is_available()" \
+  "import torch, vllm, verl, sympy, pyarrow, ray, datasets; assert torch.cuda.is_available()" \
   >/dev/null 2>&1; then
-  echo "已存在可用的 torch/vllm/verl，跳过安装"
+  echo "已存在可用的 torch/vllm/verl/datasets，跳过安装"
   NEED_INSTALL=0
 else
   NEED_INSTALL=1
@@ -86,7 +107,12 @@ if [ "${NEED_INSTALL}" = "1" ]; then
     -e "${ROOT}/verl"
   "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
     "ray[default]" hydra-core tensordict codetiming dill pandas peft torchdata \
-    pylatexenc accelerate pyarrow sympy
+    pylatexenc accelerate pyarrow sympy orjson datasets
+  # v0.9.1 的 main_ppo 硬 import transfer_queue，PyPI 上没有，只能从 GitHub 装；
+  # 装不上不阻断（只有用到 transfer queue 后端时才会真的报错）。
+  "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
+    "git+https://github.com/Ascend/TransferQueue.git" || \
+    echo "!! transfer_queue 装失败，后续按需手动补"
 fi
 
 echo "== 环境自检 =="
@@ -95,6 +121,13 @@ import torch, vllm, sympy, pyarrow
 print(f"torch {torch.__version__} cuda={torch.version.cuda} available={torch.cuda.is_available()}")
 print(f"vllm {vllm.__version__}")
 assert torch.cuda.is_available(), "torch 看不到 GPU"
+# sm_120（5090）这类新卡如果 wheel 里没有对应 kernel，import 能过、跑起来才报
+# "no kernel image is available"，先把能力号和编译架构打出来。
+cap = torch.cuda.get_device_capability(0)
+print(f"gpu0 {torch.cuda.get_device_name(0)} sm_{cap[0]}{cap[1]}")
+print(f"arch_list: {torch.cuda.get_arch_list()}")
+assert f"sm_{cap[0]}{cap[1]}" in torch.cuda.get_arch_list(), \
+    f"torch wheel 不含 sm_{cap[0]}{cap[1]}，换 TORCH_CUDA（cu128/cu130）重装"
 PY2
 "${VENV}/bin/python" -c "import verl; print('verl import ok')" 2>/dev/null || \
   echo "!! verl import 失败，冒烟时按报错补依赖"
@@ -124,10 +157,19 @@ du -sh "${MODEL}"
 
 echo "== 评测数据 =="
 cd "${ROOT}/data/datasets"
-[ -f gsm8k_test.parquet ] || curl -sL -o gsm8k_test.parquet \
+[ -f gsm8k_test.parquet ] || curl -sL -m 120 --retry 3 -o gsm8k_test.parquet \
   "https://hf-mirror.com/datasets/openai/gsm8k/resolve/main/main/test-00000-of-00001.parquet"
-[ -f math500_test.jsonl ] || curl -sL -o math500_test.jsonl \
-  "https://hf-mirror.com/datasets/HuggingFaceH4/MATH-500/resolve/main/test.jsonl"
+# MATH-500: hf-mirror 这个文件经常挂（实测卡 10 分钟只下到 24KB），ModelScope 快得多。
+[ -f math500_test.jsonl ] || curl -sL -m 120 --retry 3 -o math500_test.jsonl \
+  "https://www.modelscope.cn/datasets/AI-ModelScope/MATH-500/resolve/master/test.jsonl"
+# 静默截断会让评测数字很难看：行数不对就直接停。
+MATH_LINES=$(wc -l < math500_test.jsonl 2>/dev/null || echo 0)
+if [ "${MATH_LINES}" -lt 400 ]; then
+  echo "!! math500_test.jsonl 只有 ${MATH_LINES} 行，重新下载"
+  rm -f math500_test.jsonl
+  exit 1
+fi
+echo "math500 ${MATH_LINES} 行"
 du -sh "${ROOT}/data/datasets"
 
 echo "== 训练数据 =="
