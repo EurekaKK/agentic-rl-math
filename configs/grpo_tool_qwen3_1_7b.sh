@@ -40,6 +40,11 @@ AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/tools/agent_loop_deb
 MAX_ASSISTANT_TURNS=${MAX_ASSISTANT_TURNS:-4}
 MAX_USER_TURNS=${MAX_USER_TURNS:-4}
 MAX_TOOL_RESPONSE_TOKENS=${MAX_TOOL_RESPONSE_TOKENS:-400}
+# 2048 不够：Day 31 实测 19/128 条撞满上限、p90 已 2822 字符（notes/day31.md §7）
+MAX_RESPONSE=${MAX_RESPONSE:-3072}
+# prompt 1024 + response 3072 + 余量；vLLM 按这个值预留 KV cache
+MAX_MODEL_LEN=${MAX_MODEL_LEN:-4352}
+SAVE_FREQ=${SAVE_FREQ:-50}
 
 # 工具类要能被 import（class_name 是完整模块路径）
 export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${REPO_ROOT}/src"
@@ -86,7 +91,7 @@ fi
   data.train_batch_size="${TRAIN_BS}" \
   data.val_batch_size=8 \
   data.max_prompt_length=1024 \
-  data.max_response_length=2048 \
+  data.max_response_length="${MAX_RESPONSE}" \
   data.filter_overlong_prompts=true \
   data.truncation=error \
   data.seed="${SEED}" \
@@ -112,7 +117,7 @@ fi
   actor_rollout_ref.rollout.top_p="${TOP_P}" \
   actor_rollout_ref.rollout.tensor_model_parallel_size="${TP}" \
   actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_MEM}" \
-  actor_rollout_ref.rollout.max_model_len=4096 \
+  actor_rollout_ref.rollout.max_model_len="${MAX_MODEL_LEN}" \
   actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=8 \
   actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=8 \
   actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=16384 \
@@ -136,7 +141,7 @@ fi
   trainer.project_name=agentic-rl \
   trainer.experiment_name=grpo_tool_qwen3_1.7b \
   trainer.default_local_dir="${OUT_DIR}" \
-  trainer.save_freq=50 \
+  trainer.save_freq="${SAVE_FREQ}" \
   trainer.max_actor_ckpt_to_keep=2 \
   trainer.resume_mode=auto \
   trainer.test_freq=-1 \
