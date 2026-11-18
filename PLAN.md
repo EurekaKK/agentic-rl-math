@@ -69,10 +69,10 @@
 - [x] **Day 30**：工具版数据和工具配置。`data/tool_datasets.py` 复用 `build_records`（加了 `system_prompt` / `extra_extra_info` 两个参数），工具版只换 system prompt 并在 `extra_info` 里加 `need_tools_kwargs` + `tools_kwargs`（超时/内存/截断 → `create_kwargs`）。`configs/tools/python_tool.yaml` 按 verl `tool_registry.py:55-78` 的格式声明工具类（`class_name` 要能被 import，启动脚本里把 `src/` 加进 `PYTHONPATH`）。`configs/grpo_tool_qwen3_1_7b.sh` 打开 multi_turn（hermes 解析器、4 轮、response 2048）。11 个新测试。**待冒烟验证**：vLLM 后端能否跑多轮、工具 token 的 mask、工具调用率。笔记见 `notes/day30.md`。
 - [x] **Day 31 准备（工作日，1 小时）**：搞清「工具 token 不进 loss」的完整链路——mask 在两次 merge 时标好（assistant→1、context→0、boundary→0），loss 侧靠 `agg_loss(loss_mask=response_mask)` 聚合，mask=0 的位置不产生自己的 loss 项但仍留在 attention 上下文里。产出：`src/agentic_rl/tools/mask_report.py`（切 mask 段 + 判三条性质）、`debug_agent_loop.py` + `configs/tools/agent_loop_debug.yaml`（冒烟时打印 `[mask-debug]`，不改 verl 源码）、`scripts/inspect_tool_rollout.py`（dump 汇总 + 轨迹）、训练脚本加 `MASK_DEBUG` / `DUMP_DIR` 开关、`learn/day31_mask/toy_mask_grad.py`（实测 `logits.grad[1]==0` 但 `embedding.grad[1]>0`）。17 个新测试。笔记见 `notes/day31.md`。
 - [x] **Day 31 补充（工作日，2026-11-13）**：把上云流程封成脚本（`sync.sh` → `preflight.sh` → `day31.sh` → `baseline1.sh` → `train_tool.sh` + 看门狗 → `finish_tool.sh` 自动合并评测 → `pull.sh`），`setup.sh` 盘保留时跳过安装、驱动 < CUDA 13 直接停；用 Qwen3 tokenizer 量出 MATH 有 17 条 prompt 超 768 会被静默丢掉，`max_prompt_length` 改 1024；`plot_training.py` 支持带工具日志；发现 `agent_loop/tool_calls` 是耗时秒数不是次数并修正；学习 loss 聚合四种模式（`learn/day31_loss_agg/`）与格式分对 advantage 的影响（`learn/day31_reward/`）。**另加**：精读 ReTool（§2 方法 + §3.3 行为分析）并对着我们的设计回答 4 个对照问题（`notes/day31.md` §5.2.1）；`inspect_tool_rollout.py` 补三个 Day 32 要看的指标——执行成功率（`exit_code=0`，会跳过 `<tool_call>` 块里模型自己打印的假头）、首次调用位置、按 acc 分层看长度与成功率，另加多 step 趋势表（新增 7 个测试，现共 164 passed / 1 skipped）。
-- [ ] **Day 31**：工具 GRPO 冒烟：装 `PYTHONPATH`（工具类要能被 import）→ 云端生成工具版 parquet → 跑 2 步冒烟 → **人工看几条 rollout 轨迹**，确认工具被调用、observation 进上下文、**工具返回的 token 不进 loss**（mask=0）；没问题再启动正式训练。**另外要重跑 baseline 1 全量**（工具 prompt 加了「无状态」说明、schema 描述统一，旧的 56.0% 与现在的 prompt 不一致），约 50 分钟，用 `--max-turns 4` 和训练的 `max_assistant_turns=4` 对齐。上云用 `scripts/cloud/sync.sh` → `day31_session.sh`（= setup → 冒烟 → baseline 1 → 训练 → 自动评测）；时间表见 `notes/day31.md`。
-- [ ] **Day 32**：看训练曲线：reward、工具调用率、调用成功率、平均轮数、回答长度；有问题就调整后重启。
-- [ ] **Day 33**：评测带工具 GRPO，完成四组对比：prompt Agent、SFT、纯推理 RL、带工具 RL，填结果表。
-- [ ] **Day 34 [周末]**：消融：奖励塑形——加不加「调用工具奖励」，观察是否出现 reward hacking（比如为了拿奖励无意义地调用工具）。
+- [x] **Day 31**：工具 GRPO 冒烟（2026-11-16 在 Colab L4 24GB + 52GB RAM 上跑通）：通过 `bore.pub` 固定端口 SSH 隧道直连托管，查出之前 2×4090 OOM 的根因是 verl 默认 `actor/ref.fsdp_config.model_dtype=fp32`（单份 6.88GB，配合 `CPUOffloadPolicy(pin_memory=True)` 占 27GB `shmem-rss` 锁页内存）且 FSDP1 `get_per_tensor_param` 整模型搬运占显存；切换 `strategy=fsdp2` + `model_dtype=bfloat16` + `offload_policy=true` 后省下 ~17GB 内存与 ~11GB 显存，在单张 24GB L4 上以 **`TRAIN_BS=32` 同口径**完整跑通 2 步冒烟（512 条轨迹：调用率 89.5%→91.8%，执行成功率 73.8%→82.0%，答对组执行成功率 96.0%，`[mask-debug]` 确认工具观察段 `mask=0` 且捕捉到多轮报错自我修正轨迹，`global_step_2` 存盘并 9 秒合并出 3.3GB HF 权重）。**同日重跑对齐 `--max-turns 4` 与无状态 prompt 的 Baseline 1 全量**：GSM8K **46.0%**（`tool_calls=1.03, turns=2.01`；旧 3 轮版 56.0%）、MATH-500 **38.8%**（`tool_calls=1.25, turns=2.15`），并接力启动 120 步正式训练。笔记见 `notes/day31.md` §8。
+- [x] **Day 32**：看训练曲线：reward、工具调用率、调用成功率、平均轮数、回答长度；有问题就调整后重启。笔记见 `notes/day32.md`。
+- [x] **Day 33**：评测带工具 GRPO，完成四组对比：prompt Agent、SFT、纯推理 RL、带工具 RL，填结果表。笔记见 `notes/day33.md`。
+- [ ] **Day 34 [周末]**：消融：奖励塑形——加不加「调用工具奖励」，观察是否出现 reward hacking（比如为了拿奖励无意义地调用工具）。（本地已完成 `TOOL_REWARD_WEIGHT` 奖励塑形代码与单测，待后续上机跑实验）
 - [ ] **Day 35**：评测消融实验，画对比图。
 - [ ] **Day 36**：案例分析：挑出好轨迹和坏轨迹，归类失败模式（过度调用工具、代码报错后不会修正、提前给出答案等）。
 - [ ] **Day 37**：机动日。阶段 3 最容易超时，留给调试和补跑。
@@ -106,7 +106,7 @@
 | 方法 | GSM8K | MATH-500 | 平均工具调用次数 | 备注 |
 |---|---|---|---|---|
 | Zero-shot CoT | 78.2% | 58.2% | – | A100 全量评测，MATH 有 123 条截断 |
-| Prompt ReAct Agent | 56.0% | – | 0.81 | baseline 1；比 CoT 低 22 点，工具拖后腿 |
+| Prompt ReAct Agent | 46.0% (旧 56.0%) | 38.8% | 1.03 / 1.25 | baseline 1（对齐无状态 prompt + 4 轮上限）；比 CoT 低 32.2 / 19.4 点 |
 | 纯推理 GRPO | **83.2%** | **62.6%** | – | baseline 2；400 步 + 续跑 100 步（kl 0.01、T=0.7），相对 base +5.0 / +4.4 |
 | LoRA SFT | 79.3% | 59.0% | – | baseline 3；自采样 RFT，+1.1 / +0.8 |
-| 带工具 GRPO | | | | 主方法 |
+| 带工具 GRPO | **67.2%** | **52.4%** | 0.78 / 0.88 | 主方法（140 步：0→40→100→120→140）；相对 ReAct baseline **+21.2 / +13.6**，报错数降 57% / 61% |

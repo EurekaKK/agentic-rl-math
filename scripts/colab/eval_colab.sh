@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# Colab：评测（baseline 0/1 和训练后的模型都在这里跑，L4 24G 就够）。
+# Colab：评测（baseline 0/1 和训练后的模型都在这里跑，切 L4 24G 就够）。
 #
-#   bash eval_colab.sh zeroshot gsm8k       # baseline 0：zero-shot CoT
-#   bash eval_colab.sh react gsm8k          # baseline 1：prompt ReAct Agent（带工具）
+#   bash eval_colab.sh zeroshot gsm8k               # baseline 0：zero-shot CoT
+#   bash eval_colab.sh react gsm8k                  # baseline 1：prompt ReAct Agent（带工具）
 #   bash eval_colab.sh react math
-#   bash eval_colab.sh tool gsm8k global_step_100   # 带工具训练后的模型（先跑 finish_colab.sh）
-#   bash eval_colab.sh tool math global_step_100
+#   bash eval_colab.sh tool gsm8k global_step_120   # 带工具训练后的模型（先跑 finish_colab.sh）
+#   bash eval_colab.sh tool math global_step_120
 #
-# 全部输出到 /content/results/，并同步一份到 Drive。一次全量评测在 L4 上约 1 CU（¥0.7）。
+# 全部输出到 /content/results/，并同步一份到 Drive。一次全量评测在 L4 上约 1 CU。
 set -euo pipefail
+
+VENV=${VENV:-/content/venv}
+if [ -x "${VENV}/bin/python" ]; then
+  export PATH="${VENV}/bin:${PATH}"
+  export PYTHON="${VENV}/bin/python"
+fi
 
 ROOT=${ROOT:-/content/agentic_rl}
 DATA=${DATA:-${ROOT}/data/datasets}
@@ -18,6 +24,7 @@ DRIVE=${DRIVE:-/content/drive/MyDrive/agentic_rl}
 GPU_MEM=${GPU_MEM:-0.85}
 MAX_TURNS=${MAX_TURNS:-4}
 LIMIT=${LIMIT:-}
+HEARTBEAT_SEC=${HEARTBEAT_SEC:-20}
 
 MODE=${1:-}
 DATASET=${2:-gsm8k}
@@ -31,42 +38,78 @@ esac
 
 cd "${ROOT}"
 mkdir -p "${RES}"
-export HF_HOME=/content/hf PYTHONUNBUFFERED=1
+export HF_HOME=/content/hf PYTHONUNBUFFERED=1 VLLM_WORKER_MULTIPROC_METHOD=spawn
+export PYTHONPATH="${ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
 LIMIT_ARG=()
 [ -n "${LIMIT}" ] && LIMIT_ARG=(--limit "${LIMIT}")
 
+run_with_heartbeat() {
+  local out=$1
+  shift
+  echo "== [$(date '+%H:%M:%S')] 开始评测: ${MODE} ${DATASET} ${CKPT_NAME} → ${out}.jsonl =="
+  "$@" > "${out}.log" 2>&1 &
+  local pid=$!
+  while kill -0 "${pid}" 2>/dev/null; do
+    sleep "${HEARTBEAT_SEC}" || true
+    kill -0 "${pid}" 2>/dev/null || break
+    local done_cnt=0
+    [ -f "${out}.jsonl" ] && done_cnt=$(wc -l < "${out}.jsonl" | tr -d ' ')
+    local last_line
+    last_line=$((tail -n 1 "${out}.log" 2>/dev/null || true) | tr '\r' '\n' | tail -1 | cut -c1-90)
+    echo "[$(date '+%H:%M:%S')] 评测进行中 (PID=${pid}) | 已完成: ${done_cnt} 题 | ${last_line}"
+  done
+  local rc=0
+  wait "${pid}" || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    echo "!! 评测异常退出 (exit=${rc})，${out}.log 最后 40 行："
+    tail -n 40 "${out}.log" 2>/dev/null || true
+    exit "${rc}"
+  fi
+  echo "== [$(date '+%H:%M:%S')] 评测完成 =="
+  tail -n 6 "${out}.log"
+}
+
 run_zeroshot() {
   local model=$1 out=$2
-  python scripts/eval_zeroshot.py --data "${FILE}" --dataset "${DATASET}" \
-    --model "${model}" --gpu-memory-utilization "${GPU_MEM}" "${LIMIT_ARG[@]}" \
-    --out "${out}.jsonl" 2>&1 | tee "${out}.log" | tail -3
+  run_with_heartbeat "${out}" \
+    python scripts/eval_zeroshot.py --data "${FILE}" --dataset "${DATASET}" \
+      --model "${model}" --gpu-memory-utilization "${GPU_MEM}" "${LIMIT_ARG[@]}" \
+      --out "${out}.jsonl"
 }
 
 run_react() {
   local model=$1 out=$2
-  python scripts/eval_react.py --data "${FILE}" --dataset "${DATASET}" \
-    --model "${model}" --max-turns "${MAX_TURNS}" \
-    --gpu-memory-utilization "${GPU_MEM}" "${LIMIT_ARG[@]}" \
-    --out "${out}.jsonl" 2>&1 | tee "${out}.log" | tail -3
+  run_with_heartbeat "${out}" \
+    python scripts/eval_react.py --data "${FILE}" --dataset "${DATASET}" \
+      --model "${model}" --max-turns "${MAX_TURNS}" \
+      --gpu-memory-utilization "${GPU_MEM}" "${LIMIT_ARG[@]}" \
+      --out "${out}.jsonl"
 }
 
 case "${MODE}" in
   zeroshot) OUT="${RES}/zeroshot_${DATASET}";   run_zeroshot "${BASE_MODEL}" "${OUT}" ;;
   react)    OUT="${RES}/react_${DATASET}";      run_react    "${BASE_MODEL}" "${OUT}" ;;
   tool)
-    [ -n "${CKPT_NAME}" ] || { echo "!! tool 模式要给 checkpoint 名字（如 global_step_100）"; exit 1; }
+    [ -n "${CKPT_NAME}" ] || { echo "!! tool 模式要给 checkpoint 名字（如 global_step_120）"; exit 1; }
     MODEL="${RES}/hf_grpo_tool/${CKPT_NAME}"
-    [ -f "${MODEL}/config.json" ] || { echo "!! 没有 ${MODEL}，先跑 finish_colab.sh"; exit 1; }
+    # 若新开了 L4 评测会话，本地没有合并后的权重，自动从 Drive 拷到本地 SSD
+    if [ ! -f "${MODEL}/config.json" ] && [ -f "${DRIVE}/hf/${CKPT_NAME}/config.json" ]; then
+      echo "== 从 Drive 拉取 HF 权重 ${DRIVE}/hf/${CKPT_NAME} 到本地 ${MODEL} =="
+      mkdir -p "${RES}/hf_grpo_tool"
+      rsync -a --timeout=600 "${DRIVE}/hf/${CKPT_NAME}" "${RES}/hf_grpo_tool/"
+    fi
+    [ -f "${MODEL}/config.json" ] || { echo "!! 找不到 ${MODEL}（且 Drive 无备份），先跑 finish_colab.sh"; exit 1; }
     OUT="${RES}/tool_${DATASET}_${CKPT_NAME}"; run_react "${MODEL}" "${OUT}"
     ;;
   *) echo "用法: $0 {zeroshot|react|tool} {gsm8k|math} [checkpoint]"; exit 1 ;;
 esac
 
-grep -h "^acc=" "${OUT}.log" | tail -1 | sed "s/^/${MODE} ${DATASET} /" >> "${RES}/summary_colab.txt" || true
-cat "${RES}/summary_colab.txt" | tail -3
+(grep -h "^acc=" "${OUT}.log" 2>/dev/null || true) | tail -1 | sed "s/^/${MODE} ${DATASET} ${CKPT_NAME} /" >> "${RES}/summary_colab.txt" || true
+echo "== 累计评测汇总 (${RES}/summary_colab.txt) =="
+tail -n 10 "${RES}/summary_colab.txt" 2>/dev/null || true
 
 if [ -d "${DRIVE}" ]; then
   mkdir -p "${DRIVE}/results"
-  rsync -a --timeout=120 "${RES}/" "${DRIVE}/results/"
+  rsync -a --exclude="hf_*" --timeout=120 "${RES}/" "${DRIVE}/results/"
   echo "已同步到 ${DRIVE}/results"
 fi

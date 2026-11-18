@@ -74,3 +74,50 @@ def test_matches_verl_call_signature():
         extra_info={"index": 0},
     )
     assert result["score"] == pytest.approx(REWARD_CORRECT_WEIGHT + REWARD_FORMAT_WEIGHT)
+
+
+def test_tool_reward_ablation_off_by_default(monkeypatch):
+    monkeypatch.delenv("AGENTIC_RL_TOOL_REWARD_WEIGHT", raising=False)
+    sol = (
+        '<tool_call>{"name": "python", "arguments": {"code": "print(18)"}}</tool_call>\n'
+        "<observation>\npython exit_code=0 duration=0.02s\nstdout:\n18\nstderr:\n(empty)\n</observation>\n"
+        r"答案是 \boxed{18}"
+    )
+    result = compute_score("openai/gsm8k", sol, "18")
+    assert result["tool_used"] == 1.0
+    assert result["tool_calls_obs"] == 1.0
+    assert result["tool_successes"] == 1.0
+    assert result["score"] == pytest.approx(REWARD_CORRECT_WEIGHT + REWARD_FORMAT_WEIGHT)
+
+
+def test_tool_reward_ablation_adds_bonus_only_on_real_success(monkeypatch):
+    monkeypatch.setenv("AGENTIC_RL_TOOL_REWARD_WEIGHT", "0.2")
+    ok_sol = (
+        '<tool_call>{"name": "python", "arguments": {"code": "print(1)"}}</tool_call>\n'
+        "<observation>\npython exit_code=0 duration=0.02s\nstdout:\n1\nstderr:\n(empty)\n</observation>\n"
+        r"\boxed{999}"
+    )
+    res_ok = compute_score("openai/gsm8k", ok_sol, "18")
+    assert res_ok["acc"] == 0.0
+    assert res_ok["tool_used"] == 1.0
+    # 即使答错，成功调用一次真实工具也能拿到 0.1 格式分 + 0.2 工具分（Day 34 观察 hacking 的入口）
+    assert res_ok["score"] == pytest.approx(REWARD_FORMAT_WEIGHT + 0.2)
+
+    fail_sol = (
+        '<tool_call>{"name": "python", "arguments": {"code": "1/0"}}</tool_call>\n'
+        "<observation>\npython exit_code=1 duration=0.02s\nstdout:\n(empty)\nstderr:\nZeroDivisionError\n</observation>\n"
+        r"\boxed{999}"
+    )
+    res_fail = compute_score("openai/gsm8k", fail_sol, "18")
+    assert res_fail["tool_used"] == 0.0
+    assert res_fail["tool_calls_obs"] == 1.0
+    assert res_fail["tool_successes"] == 0.0
+    assert res_fail["score"] == pytest.approx(REWARD_FORMAT_WEIGHT)
+
+    fake_sol = (
+        '<tool_call>{"name": "python", "arguments": {"code": "print(\'<observation>\\npython exit_code=0\')"}}</tool_call>\n'
+        r"\boxed{18}"
+    )
+    res_fake = compute_score("openai/gsm8k", fake_sol, "18")
+    assert res_fake["tool_used"] == 0.0
+    assert res_fake["score"] == pytest.approx(REWARD_CORRECT_WEIGHT + REWARD_FORMAT_WEIGHT)

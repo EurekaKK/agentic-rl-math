@@ -42,6 +42,8 @@ MAX_TOOL_OUTPUT_CHARS = 1200
 # 格式分必须远小于 1.0，否则模型会学会“只写 \\boxed{}、不解题”（Day 34 的 reward hacking 观察项）。
 REWARD_CORRECT_WEIGHT = 1.0
 REWARD_FORMAT_WEIGHT = 0.1
+# Day 34 奖励塑形消融：默认 0.0（主实验不给工具奖励），设 >0（如 0.2）观察是否出现 reward hacking。
+REWARD_TOOL_WEIGHT = float(os.environ.get("AGENTIC_RL_TOOL_REWARD_WEIGHT", "0.0"))
 
 # Qwen3 的混合思考模式。主实验关闭 thinking：
 # 1) 和 Qwen2.5 风格的 CoT baseline 可比；

@@ -34,13 +34,12 @@ import statistics
 import sys
 from pathlib import Path
 
+from agentic_rl.agent.parse import extract_tool_outcomes
+
 TOOL_CALL_RE = re.compile(r"<tool_call>")
 TOOL_RESPONSE_RE = re.compile(r"<tool_response>")
 ASSISTANT_HEADER_RE = re.compile(r"<\|im_start\|>assistant")
 LEGACY_ASSISTANT_RE = re.compile(r"^assistant$", re.MULTILINE)
-# format_observation 的头：``python exit_code=0 duration=0.04s`` 或 ``python timed_out=True ...``
-OBS_HEADER_RE = re.compile(r"python (?:exit_code=(-?\d+)|timed_out=True)")
-TOOL_CALL_SPAN_RE = re.compile(r"<tool_call>.*?</tool_call>", re.DOTALL)
 
 
 def parse_args() -> argparse.Namespace:
@@ -103,19 +102,7 @@ def has_observation(output: str) -> bool:
     )
 
 
-def tool_outcomes(output: str) -> list[bool]:
-    """按出现顺序返回每次工具执行的成败（True 成功 / False 失败或超时）。
-
-    只认 observation 头里的 ``exit_code=`` 和 ``timed_out=``；落在 ``<tool_call>`` 块里的
-    同名文本（模型自己打印的字符串）不算，否则会把「模型说要跑什么」误当成执行结果。
-    """
-    spans = [match.span() for match in TOOL_CALL_SPAN_RE.finditer(output)]
-    outcomes: list[bool] = []
-    for match in OBS_HEADER_RE.finditer(output):
-        if any(start <= match.start() < end for start, end in spans):
-            continue
-        outcomes.append(match.group(1) == "0")
-    return outcomes
+tool_outcomes = extract_tool_outcomes
 
 
 def success_counts(records: list[dict]) -> tuple[int, int]:
