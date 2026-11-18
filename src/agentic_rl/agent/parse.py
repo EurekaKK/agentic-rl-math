@@ -29,6 +29,7 @@ _TOOL_CALL_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 _CODE_BLOCK_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.DOTALL)
 # JSON 里 code 的兜底：模型把换行直接写进了字符串（JSON 非法），正则抠出来自己反转义。
 _CODE_FIELD_RE = re.compile(r'"code"\s*:\s*"(.*?)"\s*[,}]', re.DOTALL)
+_OBS_HEADER_RE = re.compile(r"<observation>\s*python (?:exit_code=(-?\d+)|timed_out=True)")
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,21 @@ def format_observation(result: ExecResult) -> str:
     stdout = result.stdout.rstrip() or "(empty)"
     stderr = result.stderr.rstrip() or "(empty)"
     return f"<observation>\n{header}\nstdout:\n{stdout}\nstderr:\n{stderr}\n</observation>"
+
+
+def extract_tool_outcomes(output: str) -> list[bool]:
+    """按出现顺序返回每次真实工具执行的成败（True 成功 / False 失败或超时）。
+
+    只认 ``<observation>`` 头里的 ``python exit_code=`` / ``timed_out=True``，
+    并跳过落在 ``<tool_call>...</tool_call>`` 块里的同名字符串。
+    """
+    spans = [match.span() for match in _TOOL_CALL_RE.finditer(output)]
+    outcomes: list[bool] = []
+    for match in _OBS_HEADER_RE.finditer(output):
+        if any(start <= match.start() < end for start, end in spans):
+            continue
+        outcomes.append(match.group(1) == "0")
+    return outcomes
 
 
 def _code_from_json(block: str) -> str | None:

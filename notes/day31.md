@@ -533,3 +533,50 @@ bash scripts/cloud/day31.sh            # 2 步冒烟 + mask-debug + 轨迹
   `results/rollout_dumps/`、`results/logs_day31_4090/`。
 - 没有 checkpoint（一个 update 都没完成）。
 - 实例在 03:43:56 到期（到期删除磁盘），不再续费。
+
+## 8. 上机记录：Colab L4 24GB + 52GB RAM 跑通全链路与 Baseline 1 全量（2026-11-16）
+
+机器：Google Colab NVIDIA L4（23034 MiB 显存）+ 高内存（52 GiB RAM），通过 `bore.pub:43821` 固定端口 SSH 隧道（`scripts/colab/colab_remote.sh`）由本地直接远程托管与定时巡检。
+
+### 8.1 彻底查清 §7「7GB/worker 与 update 阶段 OOM」的根因
+
+通过 `dmesg`（`Out of memory: Killed process (ray::WorkerDict) anon-rss:4.4GB, shmem-rss:27.0GB`）与 `verl` 源码（`verl/workers/engine/fsdp/transformer_impl.py`、`_generated_ppo_trainer.yaml`）定位到两个核心机制：
+
+1. **为什么每个 worker 常驻 ~7GB 且 `update_actor` 时 `shmem-rss` 高达 27.0GB**：
+   - `verl v0.9.1` 的 `actor.fsdp_config.model_dtype` 和 `ref.fsdp_config.model_dtype` **默认全是 `fp32`**（`1.72B × 4B = 6.88 GB`），即使只读的 Ref 模型也按 `fp32` 加载；
+   - 开启 CPU Offload 时，`CPUOffloadPolicy(pin_memory=True)` 用 `cudaHostAlloc` 分配不可换出的锁页内存（Linux 内核计入 `shmem-rss`）：Actor 的 `fp32` 参数（6.8G）+ `fp32` 梯度（6.8G）+ 第 1 步 `optimizer.step()` 首次惰性分配的两个 `fp32` AdamW 状态（13.6G）= **27.2 GB `shmem-rss`**！
+2. **为什么 FSDP1 在 `update_weights` 时爆显存**：
+   - `transformer_impl.py:990` 中，FSDP1 在向 vLLM 同步权重前必须调 `load_fsdp_model_to_gpu(self.module)` 把整份模型搬上 GPU 并构造完整 `state_dict()`；
+   - 切换为 **`strategy=fsdp2`** 后，`_skip_staging=True`，生成器逐个 DTensor 流式搬运给 vLLM（`update_weights` 仅需 **1.07s**），省去整模型拷贝的 ~6.8GB 峰值显存。
+3. **修法与实测对比**：
+   - 显式设置 `actor_rollout_ref.actor.strategy=fsdp2`、`actor_rollout_ref.ref.strategy=fsdp2`、`actor_rollout_ref.actor.fsdp_config.model_dtype=bfloat16`、`actor_rollout_ref.ref.fsdp_config.model_dtype=bfloat16`、`offload_policy=true`、`GPU_MEM=0.22`；
+   - 初始化后 GPU 显存从 `13.9 GB` 降至 **`3.01 GB`**，主机内存从 `41 GB` 降至 **`14 GB`**；
+   - `update_actor` 峰值 GPU 显存仅 **`9.98 GB` allocated / `16.70 GB` reserved**（23GB L4 余量 >6GB），主机内存峰值 **`44.3 / 52 GB`**，单张 24GB L4 保住 **`TRAIN_BS=32` 同口径**稳稳跑通！
+
+### 8.2 两步冒烟真实数据（`TRAIN_BS=32`，512 条轨迹 = 2 步 × 32 题 × 8）
+
+| 指标 | Step 1 (n=256) | Step 2 (n=256) | 合计 (n=512) |
+|---|---|---|---|
+| 有工具调用的样本 (`call%`) | 89.5% | **91.8%** | **90.6%** (464/512) |
+| 平均调用次数 (`calls`) | 1.30 | 1.24 | 1.27 |
+| **工具执行成功率 (`exec%`)** | 73.8% | **82.0%** | **77.8%** (463/595) |
+| 至少一次执行成功的轨迹 | 79.7% | 86.3% | **83.0%** (425/512) |
+| 混合采样 `acc` (T=0.7) | 19.5% | 15.2% | 17.4% |
+| 截断率 (`clip_ratio`, 3072 上限) | **3.1%** | **0.39%** | 远低于 2048 时的 14.8% |
+| 单步耗时 (`timing_s/step`) | 622.2s (gen 148s) | **599.2s** (**gen 34.2s**, update 244s, ckpt 214s) | 不含存盘约 **384s/步** |
+
+- **按 `acc` 分层（512 条）**：
+  - 答对组（`n=89`）：平均 900 字符，调用 0.84 次/条，**执行成功率 96.0%（72/75）**；
+  - 答错组（`n=423`）：平均 1121 字符，调用 1.36 次/条，执行成功率 75.2%（391/520）。
+- **`[mask-debug]` 与合并验证**：全部工具观察段确认 `ok: 工具观察段 mask=0`；`finish_colab.sh` 将 `global_step_2` 从 FSDP2 分片合并为 3.3GB HuggingFace 格式仅耗时 **9 秒**。
+
+### 8.3 Baseline 1（Prompt ReAct Agent）全量重跑结果
+
+修复了 `scripts/eval_react.py` 跨轮未复用 `vllm.LLM` 实例及 `VLLM_WORKER_MULTIPROC_METHOD=spawn` 问题后，在 L4 上跑完对齐版（无状态工具说明 + `--max-turns 4`）：
+
+| 数据集 | 题数 | 准确率 (`acc`) | 平均工具调用 (`tool_calls`) | 平均轮数 (`turns`) | 工具报错 (`errors`) | 截断 (`truncated`) | 对比 Zero-shot CoT |
+|---|---|---|---|---|---|---|---|
+| **GSM8K test** | 1319 | **46.0%** | 1.03 | 2.01 | 21 | 6 | 78.2% → 46.0% (**-32.2 点**) |
+| **MATH-500** | 500 | **38.8%** | 1.25 | 2.15 | 51 | 35 | 58.2% → 38.8% (**-19.4 点**) |
+
+结论更加清晰：放宽到 4 轮并明确无状态说明后，基座 1.7B 模型调工具次数从 0.81 升至 1.03–1.25 次/题，但因未经 RL 训练，频繁写出有逻辑错误或不会利用观察结果的脚本，导致两个数据集分别比纯 CoT 低 32.2 和 19.4 个点。这为带工具 GRPO 留出了极强的提升与对比空间。

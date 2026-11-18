@@ -24,6 +24,7 @@ MICRO_BS=${MICRO_BS:-1}
 DL_WORKERS=${DL_WORKERS:-0}
 LR=${LR:-1e-6}
 KL_COEF=${KL_COEF:-0.01}
+TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
 TEMPERATURE=${TEMPERATURE:-0.7}
 TOP_P=${TOP_P:-0.8}
 ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.35}
@@ -45,9 +46,18 @@ MAX_RESPONSE=${MAX_RESPONSE:-3072}
 # prompt 1024 + response 3072 + 余量；vLLM 按这个值预留 KV cache
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-4352}
 SAVE_FREQ=${SAVE_FREQ:-50}
+GRAD_CKPT=${GRAD_CKPT:-true}
+FSDP_STRATEGY=${FSDP_STRATEGY:-fsdp}
+ACTOR_MODEL_DTYPE=${ACTOR_MODEL_DTYPE:-fp32}
+REF_MODEL_DTYPE=${REF_MODEL_DTYPE:-bfloat16}
+REF_OFFLOAD=${REF_OFFLOAD:-false}
+ACTOR_OFFLOAD=${ACTOR_OFFLOAD:-false}
+OFFLOAD_POLICY=${OFFLOAD_POLICY:-false}
+PPO_MAX_TOKEN_LEN=${PPO_MAX_TOKEN_LEN:-16384}
 
 # 工具类要能被 import（class_name 是完整模块路径）
 export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${REPO_ROOT}/src"
+export AGENTIC_RL_TOOL_REWARD_WEIGHT="${TOOL_REWARD_WEIGHT}"
 export TOKENIZERS_PARALLELISM=true
 # 有些 VM 上 torch 2.11 的 libuv TCPStore 会在 rendezvous 阶段挂死（2026-11-15 在 2×5090
 # 上：4 个 worker 卡在 init_process_group 十分钟，MASTER_PORT 一直没人 listen）。
@@ -81,6 +91,7 @@ fi
 # 我们最长 1024+2048，不设的话小显存机器直接 "KV cache is needed 4.38GiB > available"。
 "${LAUNCH[@]}" \
   '++ray_kwargs.ray_init.runtime_env.env_vars.TORCHELASTIC_USE_AGENT_STORE="False"' \
+  "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_TOOL_REWARD_WEIGHT=\"${TOOL_REWARD_WEIGHT}\"" \
   ++ray_kwargs.ray_init.object_store_memory=2000000000 \
   algorithm.adv_estimator=grpo \
   algorithm.norm_adv_by_std_in_grpo=true \
@@ -99,7 +110,16 @@ fi
   +data.apply_chat_template_kwargs.enable_thinking=false \
   actor_rollout_ref.model.path="${MODEL}" \
   actor_rollout_ref.model.use_remove_padding=true \
+  actor_rollout_ref.model.enable_gradient_checkpointing="${GRAD_CKPT}" \
   +actor_rollout_ref.model.override_config.attn_implementation=sdpa \
+  actor_rollout_ref.actor.strategy="${FSDP_STRATEGY}" \
+  actor_rollout_ref.ref.strategy="${FSDP_STRATEGY}" \
+  actor_rollout_ref.actor.fsdp_config.model_dtype="${ACTOR_MODEL_DTYPE}" \
+  actor_rollout_ref.ref.fsdp_config.model_dtype="${REF_MODEL_DTYPE}" \
+  actor_rollout_ref.actor.fsdp_config.param_offload="${ACTOR_OFFLOAD}" \
+  actor_rollout_ref.actor.fsdp_config.optimizer_offload="${ACTOR_OFFLOAD}" \
+  actor_rollout_ref.actor.fsdp_config.offload_policy="${OFFLOAD_POLICY}" \
+  actor_rollout_ref.ref.fsdp_config.param_offload="${REF_OFFLOAD}" \
   actor_rollout_ref.actor.optim.lr="${LR}" \
   actor_rollout_ref.actor.ppo_mini_batch_size="${MINI_BS}" \
   actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu="${MICRO_BS}" \
@@ -109,7 +129,7 @@ fi
   actor_rollout_ref.actor.loss_agg_mode=token-mean \
   actor_rollout_ref.actor.entropy_coeff=0.0 \
   actor_rollout_ref.actor.use_dynamic_bsz=true \
-  actor_rollout_ref.actor.ppo_max_token_len_per_gpu=16384 \
+  actor_rollout_ref.actor.ppo_max_token_len_per_gpu="${PPO_MAX_TOKEN_LEN}" \
   actor_rollout_ref.actor.use_torch_compile=false \
   actor_rollout_ref.rollout.name=vllm \
   actor_rollout_ref.rollout.n=8 \

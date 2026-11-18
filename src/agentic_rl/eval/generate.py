@@ -77,6 +77,9 @@ def generate_batch(
     ``finish_reason``：``length`` 说明撞到 ``max_tokens`` 被截断，这种「没写完」
     要和「答错了」分开统计。
     """
+    import os
+
+    os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
     from vllm import LLM, SamplingParams
 
     if llm is None:

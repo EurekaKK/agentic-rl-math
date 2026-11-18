@@ -138,7 +138,9 @@ def compatible(arch_list, target):
     for item in arch_list:
         if not item.startswith("sm_"):
             continue
-        major, minor = int(item[3]), int(item[4:])
+        # sm_90 → (9,0)，sm_120 → (12,0)：三位数要按前两位拆，否则会把 120 读成 1/20
+        num = item[3:]
+        major, minor = (int(num[0]), int(num[1:])) if len(num) == 2 else (int(num[:2]), int(num[2:]))
         if major == target[0] and minor <= target[1]:
             return item
     return None

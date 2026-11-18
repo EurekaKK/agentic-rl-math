@@ -59,11 +59,23 @@ def main() -> int:
     # 工具 schema 走模板的 tools=，而不是写在 system prompt 正文里（Day 20 实测）
     render = build_render(tokenizer, tools=PYTHON_TOOL, thinking=ENABLE_THINKING)
 
+    from vllm import LLM
+
+    os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    # 跨轮复用同一个 vLLM 引擎：否則第 2 轮再调 generate_batch(llm=None) 会起第二个 EngineCore 抢占 85% 显存直接崩掉
+    llm = LLM(
+        model=args.model,
+        dtype="bfloat16",
+        gpu_memory_utilization=args.gpu_memory_utilization,
+        max_model_len=args.max_model_len,
+    )
+
     def generate(prompts):
         # generate_batch 返回的是「每个 prompt 的 n 条」，ReAct 每轮只要 1 条
         batched = generate_batch(
             prompts,
             model=args.model,
+            llm=llm,
             max_tokens=args.max_tokens,
             temperature=args.temperature,
             max_model_len=args.max_model_len,
