@@ -36,6 +36,8 @@ TRAIN_BS=${TRAIN_BS:-32}
 MINI_BS=${MINI_BS:-16}
 SAVE_FREQ=${SAVE_FREQ:-25}
 MAX_RESPONSE=${MAX_RESPONSE:-3072}
+# Day 34 消融：工具奖励权重（0.0 = 主实验口径；0.1/0.2 = 塑形组）
+TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
 OUT_DIR=${OUT_DIR:-/content/checkpoints/${RUN}}
 LOG_DIR=${LOG_DIR:-/content/logs}
 RES_DIR=${RES_DIR:-/content/results}
@@ -99,7 +101,7 @@ GRAD_CKPT=${GRAD_CKPT:-true}
 echo "== 环境 (${RUN}) =="
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 free -g | head -2 || true
-echo "STEPS=${STEPS} TRAIN_BS=${TRAIN_BS} GPU_MEM=${GPU_MEM} REF_OFFLOAD=${REF_OFFLOAD} SAVE_FREQ=${SAVE_FREQ}"
+echo "STEPS=${STEPS} TRAIN_BS=${TRAIN_BS} GPU_MEM=${GPU_MEM} REF_OFFLOAD=${REF_OFFLOAD} SAVE_FREQ=${SAVE_FREQ} TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT}"
 echo "OUT_DIR=${OUT_DIR} LOG=${LOG}"
 
 # 新开会话续跑：如果本地还没有 checkpoint，而 Drive 里有上次存下的最新 step，先拉回本地供 resume_mode=auto 使用
@@ -136,6 +138,7 @@ else
     REF_OFFLOAD="'"${REF_OFFLOAD}"'" ACTOR_OFFLOAD="'"${ACTOR_OFFLOAD}"'" \
     PPO_MAX_TOKEN_LEN="'"${PPO_MAX_TOKEN_LEN}"'" \
     OUT_DIR="'"${OUT_DIR}"'" MAX_RESPONSE="'"${MAX_RESPONSE}"'" SAVE_FREQ="'"${SAVE_FREQ}"'" \
+    TOOL_REWARD_WEIGHT="'"${TOOL_REWARD_WEIGHT}"'" \
     DUMP_DIR="'"${DUMP}"'" MASK_DEBUG="'"${MASK_DEBUG:-0}"'" \
       bash "'"${TRAIN_SCRIPT}"'" > "'"${LOG}"'" 2>&1 < /dev/null
     echo $? > "'"${RC_FILE}"'"

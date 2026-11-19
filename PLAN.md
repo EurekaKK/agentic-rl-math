@@ -72,10 +72,27 @@
 - [x] **Day 31**：工具 GRPO 冒烟（2026-11-16 在 Colab L4 24GB + 52GB RAM 上跑通）：通过 `bore.pub` 固定端口 SSH 隧道直连托管，查出之前 2×4090 OOM 的根因是 verl 默认 `actor/ref.fsdp_config.model_dtype=fp32`（单份 6.88GB，配合 `CPUOffloadPolicy(pin_memory=True)` 占 27GB `shmem-rss` 锁页内存）且 FSDP1 `get_per_tensor_param` 整模型搬运占显存；切换 `strategy=fsdp2` + `model_dtype=bfloat16` + `offload_policy=true` 后省下 ~17GB 内存与 ~11GB 显存，在单张 24GB L4 上以 **`TRAIN_BS=32` 同口径**完整跑通 2 步冒烟（512 条轨迹：调用率 89.5%→91.8%，执行成功率 73.8%→82.0%，答对组执行成功率 96.0%，`[mask-debug]` 确认工具观察段 `mask=0` 且捕捉到多轮报错自我修正轨迹，`global_step_2` 存盘并 9 秒合并出 3.3GB HF 权重）。**同日重跑对齐 `--max-turns 4` 与无状态 prompt 的 Baseline 1 全量**：GSM8K **46.0%**（`tool_calls=1.03, turns=2.01`；旧 3 轮版 56.0%）、MATH-500 **38.8%**（`tool_calls=1.25, turns=2.15`），并接力启动 120 步正式训练。笔记见 `notes/day31.md` §8。
 - [x] **Day 32**：看训练曲线：reward、工具调用率、调用成功率、平均轮数、回答长度；有问题就调整后重启。笔记见 `notes/day32.md`。
 - [x] **Day 33**：评测带工具 GRPO，完成四组对比：prompt Agent、SFT、纯推理 RL、带工具 RL，填结果表。笔记见 `notes/day33.md`。
-- [ ] **Day 34 [周末]**：消融：奖励塑形——加不加「调用工具奖励」，观察是否出现 reward hacking（比如为了拿奖励无意义地调用工具）。（本地已完成 `TOOL_REWARD_WEIGHT` 奖励塑形代码与单测，待后续上机跑实验）
+- [ ] **Day 34 [周末]**：消融：奖励塑形——加不加「调用工具奖励」，观察是否出现 reward hacking（比如为了拿奖励无意义地调用工具）。（`TOOL_REWARD_WEIGHT` 代码与单测已完成；2026-11-19 完成前置失败模式分析与指标口径，见 `notes/day34.md`：`w_tool=0` 那组数据已有（Day 33 step140），**只需新跑 `w_tool=0.1` 一组 140 步**，判决标准已预注册）
 - [ ] **Day 35**：评测消融实验，画对比图。
 - [ ] **Day 36**：案例分析：挑出好轨迹和坏轨迹，归类失败模式（过度调用工具、代码报错后不会修正、提前给出答案等）。
 - [ ] **Day 37**：机动日。阶段 3 最容易超时，留给调试和补跑。
+
+## 阶段 3.5：冷启动 SFT + 二次 RL（主方法升级，2026-11-19 定；带前置门禁）
+
+动机（数据在 `notes/day34.md`）：带工具 GRPO 的差距主要不是"不会调工具"，而是挂上 ReAct 格式后原本会做的题做错了——纯推理 CoT 78.2% / 纯推理 RL 83.2%，prompt ReAct 零训练掉到 46.0%。所以冷启动 SFT 要教的是**格式**，不是数学。
+
+**门禁：S1、S2 任一步没效果，就不做 S3。**（顺序按信息量排，不按省时间排）
+
+- [ ] **S1 干预评测（1–2 h，仅评测）**：同一份 step140 合并权重跑两遍全量，`--max-turns 1`（等价禁止调工具）vs 现有 4 轮。回答"工具对这个模型是 +X 还是 −Y 点"，并按题型拆开验证 GSM8K/MATH 是否真的反向。
+- [ ] **S2 二阶段 RL（L4 ~10 h / 60 步）**：从纯推理 GRPO 的 500 步 checkpoint 直接做工具 RL，不改数据。若能把 67.2% 拉回 75+，说明病根只是初值被 base 拖累，S3 的收益空间要重新估。**开跑前必须先测格式合规率与全 0 组占比，并打开 DAPO 的 `filter_groups`**，否则步数会烧在零梯度 batch 上。
+- [ ] **S3 冷启动 SFT + RL（采样 ~2 h + SFT 1–2 h + RL 60–140 步）**：只有在 S2 没补上差距时才做。
+  - 数据来源：强模型（纯推理 RL checkpoint）的**正确 greedy 轨迹**，不是 T=0.9 自采样（Day 27 的教训：老师比 greedy 弱，只涨 +1.1）。
+  - 合成方式：`scripts/synth_tool_traces.py` —— 把 CoT 里值得外包的算术替换成真实沙箱调用，推理文字不动；最终答案仍判对才保留；另混 30% 「不调工具」正确样本保住选择性调用。
+  - 格式铁律：assistant 的 `content` 不含 `<tool_call>` 文本，调用放 `tool_calls` 字段；工具回包是 `role: "tool"`（对齐 `verl` 的 `ToolAgentLoop`）。写错不会报错，只会让效果莫名变差，测试已钉住。
+  - 已就绪：合成脚本 + 12 个单测（`tests/test_synth_tool_traces.py`）；真实 CoT 上 200 条抽样覆盖率 60.5%（LaTeX `\frac`/`\times` 已归一化）。
+- [ ] **S4 全量评测 + 四/五组对比表更新**：若 S3 成立，README 和简历的主方法描述同步升级。
+
+DAPO 精读记录（四招 → 本项目映射 → 三条核对清单 → 面试口径）：`notes/day35.md`；上机命令与门禁判读：`notes/day34.md` §10。
 
 ## 阶段 4：包装与面试准备（Day 38–45）
 

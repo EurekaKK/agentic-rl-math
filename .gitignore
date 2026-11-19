@@ -29,3 +29,4 @@ wandb/
 
 # 第三方代码（MiniMind 等），本地阅读用，不进仓库
 third_party/
+.alma-snapshots

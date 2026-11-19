@@ -154,3 +154,82 @@ def test_train_colab_restores_checkpoint_from_drive_on_fresh_session(tmp_path: P
     )
     assert res.returncode == 0, f"断点恢复测试失败: {res.stdout}\n{res.stderr}"
     assert "从 Drive 恢复断点 global_step_75" in res.stdout
+
+
+def test_train_colab_forwards_tool_reward_weight_to_train_script(tmp_path: Path):
+    """Day 34 消融：TOOL_REWARD_WEIGHT 必须透传到内层训练脚本，否则塑形组会静默变成 0。"""
+    seen = tmp_path / "seen_weight.txt"
+    fake_train = tmp_path / "fake_dump.sh"
+    fake_train.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "${{TOOL_REWARD_WEIGHT:-MISSING}}" > {seen}\n'
+        "exit 0\n"
+    )
+    fake_train.chmod(0o755)
+
+    env = {
+        **os.environ,
+        "ROOT": str(REPO_ROOT),
+        "RUN": "unit_wtool",
+        "OUT_DIR": str(tmp_path / "ckpt"),
+        "LOG_DIR": str(tmp_path / "logs"),
+        "RES_DIR": str(tmp_path / "results"),
+        "DRIVE": str(tmp_path / "drive"),
+        "TRAIN_SCRIPT": str(fake_train),
+        "TOOL_REWARD_WEIGHT": "0.1",
+        "HEARTBEAT_SEC": "1",
+        "AUTO_FINISH": "0",
+    }
+    res = subprocess.run(
+        ["bash", str(TRAIN_COLAB)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+    assert "TOOL_REWARD_WEIGHT=0.1" in res.stdout, "启动日志应回显工具奖励权重"
+    assert seen.read_text().strip() == "0.1", "内层训练脚本收到的 TOOL_REWARD_WEIGHT 被丢掉了"
+
+
+def test_eval_colab_tags_output_when_turns_differ_from_main(tmp_path: Path):
+    """S1 干预评测（--max-turns 1）不能覆盖主实验的 step140 明细。
+
+    2026-11-20 发现的真坑：tool 模式输出名原本只有 dataset + checkpoint，
+    换个 MAX_TURNS 重跑就会把 Day 33 的证据文件直接冲掉。
+    """
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    # 假的评测脚本：只打印一行 acc，让看门狗跑完就退出
+    (root / "scripts" / "eval_react.py").write_text("print('acc=0.500 n=2')\n")
+    fake_python = tmp_path / "python"
+    fake_python.write_text("#!/usr/bin/env bash\nexit 0\n")
+    fake_python.chmod(0o755)
+
+    env = {
+        **os.environ,
+        "ROOT": str(root),
+        "RES": str(tmp_path / "results"),
+        "DRIVE": str(tmp_path / "no_drive"),
+        "PATH": f"{tmp_path}:{os.environ.get('PATH', '')}",
+        "MAX_TURNS": "1",
+        "HEARTBEAT_SEC": "1",
+    }
+    res = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "colab" / "eval_colab.sh"), "react", "gsm8k"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+    out_dir = tmp_path / "results"
+    assert (out_dir / "react_gsm8k_turns1.log").exists(), "改了口径必须加 _turns1 后缀"
+    assert not (out_dir / "react_gsm8k.log").exists(), "默认名不能被 MAX_TURNS=1 的运行占用"
+
+
+def test_eval_colab_accepts_max_tokens_override():
+    """评测端单轮上限 1024 与训练端 3072 不一致（notes/day34.md §8.2），要能加 --max-tokens 复核。"""
+    script = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
+    assert "--max-tokens" in script
+    assert "MAX_TOKENS" in script

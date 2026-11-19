@@ -23,7 +23,13 @@ RES=${RES:-/content/results}
 DRIVE=${DRIVE:-/content/drive/MyDrive/agentic_rl}
 GPU_MEM=${GPU_MEM:-0.85}
 MAX_TURNS=${MAX_TURNS:-4}
+MAX_TOKENS=${MAX_TOKENS:-}
 LIMIT=${LIMIT:-}
+# 输出名默认只带数据集和 checkpoint。MAX_TURNS/MAX_TOKENS 与主实验口径不同时必须加后缀，
+# 否则 S1 干预评测（--max-turns 1）会直接覆盖 Day 33 的 step140 明细（2026-11-20 发现）。
+OUT_TAG=${OUT_TAG:-}
+[ "${MAX_TURNS}" = "4" ] || OUT_TAG="${OUT_TAG}_turns${MAX_TURNS}"
+[ -z "${MAX_TOKENS}" ] || OUT_TAG="${OUT_TAG}_tok${MAX_TOKENS}"
 HEARTBEAT_SEC=${HEARTBEAT_SEC:-20}
 
 MODE=${1:-}
@@ -40,8 +46,12 @@ cd "${ROOT}"
 mkdir -p "${RES}"
 export HF_HOME=/content/hf PYTHONUNBUFFERED=1 VLLM_WORKER_MULTIPROC_METHOD=spawn
 export PYTHONPATH="${ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
+# 空数组在 bash 3.2（macOS 自带）的 set -u 下直接展开会报 unbound variable，
+# 所以统一用 ${arr[@]+"${arr[@]}"} 的写法，两个 bash 大版本都能跑。
 LIMIT_ARG=()
 [ -n "${LIMIT}" ] && LIMIT_ARG=(--limit "${LIMIT}")
+TOKEN_ARG=()
+[ -z "${MAX_TOKENS}" ] || TOKEN_ARG=(--max-tokens "${MAX_TOKENS}")
 
 run_with_heartbeat() {
   local out=$1
@@ -73,7 +83,8 @@ run_zeroshot() {
   local model=$1 out=$2
   run_with_heartbeat "${out}" \
     python scripts/eval_zeroshot.py --data "${FILE}" --dataset "${DATASET}" \
-      --model "${model}" --gpu-memory-utilization "${GPU_MEM}" "${LIMIT_ARG[@]}" \
+      --model "${model}" --gpu-memory-utilization "${GPU_MEM}" \
+      ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
       --out "${out}.jsonl"
 }
 
@@ -82,13 +93,14 @@ run_react() {
   run_with_heartbeat "${out}" \
     python scripts/eval_react.py --data "${FILE}" --dataset "${DATASET}" \
       --model "${model}" --max-turns "${MAX_TURNS}" \
-      --gpu-memory-utilization "${GPU_MEM}" "${LIMIT_ARG[@]}" \
+      ${TOKEN_ARG[@]+"${TOKEN_ARG[@]}"} \
+      --gpu-memory-utilization "${GPU_MEM}" ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
       --out "${out}.jsonl"
 }
 
 case "${MODE}" in
-  zeroshot) OUT="${RES}/zeroshot_${DATASET}";   run_zeroshot "${BASE_MODEL}" "${OUT}" ;;
-  react)    OUT="${RES}/react_${DATASET}";      run_react    "${BASE_MODEL}" "${OUT}" ;;
+  zeroshot) OUT="${RES}/zeroshot_${DATASET}${OUT_TAG}";   run_zeroshot "${BASE_MODEL}" "${OUT}" ;;
+  react)    OUT="${RES}/react_${DATASET}${OUT_TAG}";      run_react    "${BASE_MODEL}" "${OUT}" ;;
   tool)
     [ -n "${CKPT_NAME}" ] || { echo "!! tool 模式要给 checkpoint 名字（如 global_step_120）"; exit 1; }
     MODEL="${RES}/hf_grpo_tool/${CKPT_NAME}"
@@ -99,7 +111,7 @@ case "${MODE}" in
       rsync -a --timeout=600 "${DRIVE}/hf/${CKPT_NAME}" "${RES}/hf_grpo_tool/"
     fi
     [ -f "${MODEL}/config.json" ] || { echo "!! 找不到 ${MODEL}（且 Drive 无备份），先跑 finish_colab.sh"; exit 1; }
-    OUT="${RES}/tool_${DATASET}_${CKPT_NAME}"; run_react "${MODEL}" "${OUT}"
+    OUT="${RES}/tool_${DATASET}_${CKPT_NAME}${OUT_TAG}"; run_react "${MODEL}" "${OUT}"
     ;;
   *) echo "用法: $0 {zeroshot|react|tool} {gsm8k|math} [checkpoint]"; exit 1 ;;
 esac

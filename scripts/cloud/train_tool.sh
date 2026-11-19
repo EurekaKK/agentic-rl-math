@@ -18,6 +18,8 @@ NGPU=${NGPU:-${GPU_COUNT}}
 TP=${TP:-${NGPU}}
 ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.4}
 OUT_DIR=${OUT_DIR:-${ROOT}/checkpoints/grpo_tool}
+# Day 34 消融：工具奖励权重（0.0 = 主实验口径；0.1/0.2 = 塑形组）
+TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
 RUN_LOG=${ROOT}/logs/${SESSION}_train.log
 LAUNCH=${ROOT}/logs/run_${SESSION}.sh
 mkdir -p "${ROOT}/logs"
@@ -31,7 +33,7 @@ cat > "${LAUNCH}" <<EOF
 #!/usr/bin/env bash
 cd ${REPO}
 export STEPS=${STEPS} NGPU=${NGPU} TP=${TP} ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM}
-export OUT_DIR=${OUT_DIR} PYTHON=${VENV}/bin/python
+export OUT_DIR=${OUT_DIR} TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT} PYTHON=${VENV}/bin/python
 exec bash configs/grpo_tool_qwen3_1_7b.sh
 EOF
 chmod +x "${LAUNCH}"
