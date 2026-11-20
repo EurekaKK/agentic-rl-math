@@ -242,7 +242,7 @@ def test_prompt_variants_exist_and_differ():
     sys.path.insert(0, str(REPO_ROOT / "src"))
     from agentic_rl.prompts import TOOL_PROMPT_VARIANTS
 
-    assert {"default", "plan_first", "selective", "cot_first"} <= set(TOOL_PROMPT_VARIANTS)
+    assert {"default", "plan_first", "selective", "cot_first", "plain"} <= set(TOOL_PROMPT_VARIANTS)
     base = TOOL_PROMPT_VARIANTS["default"]
     plan = TOOL_PROMPT_VARIANTS["plan_first"]
     selective = TOOL_PROMPT_VARIANTS["selective"]

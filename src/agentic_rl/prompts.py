@@ -115,3 +115,11 @@ Rules:
 """
 
 TOOL_PROMPT_VARIANTS["cot_first"] = REACT_COT_FIRST_SYSTEM_PROMPT
+
+
+# S1.8（2026-11-20）：补齐 2×2 的最后一格——「干净 CoT 文字 + 注入 schema」。
+# 已有三格：cot_first+schema 77.5/56.6、cot_first+无schema 78.9/61.8、纯CoT+无schema 78.2/66.2。
+# 这一格用完全不提工具的 COT_SYSTEM_PROMPT，但照常把 tools= 注进模板：
+#   若分数掉到 ReAct 水平（~52）→ schema 单独就能解释全部损耗；
+#   若仍在 61–65 附近 → 提示词文字也占一份，等于两格各自独立起作用。
+TOOL_PROMPT_VARIANTS["plain"] = COT_SYSTEM_PROMPT
