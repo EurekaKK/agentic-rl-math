@@ -242,7 +242,7 @@ def test_prompt_variants_exist_and_differ():
     sys.path.insert(0, str(REPO_ROOT / "src"))
     from agentic_rl.prompts import TOOL_PROMPT_VARIANTS
 
-    assert set(TOOL_PROMPT_VARIANTS) == {"default", "plan_first", "selective"}
+    assert {"default", "plan_first", "selective", "cot_first"} <= set(TOOL_PROMPT_VARIANTS)
     base = TOOL_PROMPT_VARIANTS["default"]
     plan = TOOL_PROMPT_VARIANTS["plan_first"]
     selective = TOOL_PROMPT_VARIANTS["selective"]
@@ -250,6 +250,9 @@ def test_prompt_variants_exist_and_differ():
     assert selective.startswith(plan) and len(selective) > len(plan)
     assert "plan" in plan.lower()
     assert "tool call" in selective.lower()
+    cot_first = TOOL_PROMPT_VARIANTS["cot_first"]
+    assert "continuous" in cot_first.lower(), "cot_first 必须要求连续推理"
+    assert "do not\nrestart" in cot_first.lower() or "do not" in cot_first.lower()
 
 
 def test_eval_cli_and_colab_script_expose_prompt_variant():

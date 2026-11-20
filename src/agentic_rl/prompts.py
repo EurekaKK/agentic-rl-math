@@ -87,3 +87,31 @@ TOOL_PROMPT_VARIANTS = {
     "plan_first": REACT_PLAN_FIRST_SYSTEM_PROMPT,
     "selective": REACT_SELECTIVE_SYSTEM_PROMPT,
 }
+
+
+# S1.6（2026-11-20）：配对分析证明「光挂 ReAct 提示词、一次工具都不调」就掉
+# GSM8K 4.7 点 / MATH 9.5 点。plan_first 与 selective 仍是 ReAct 形态，所以 MATH 没反应。
+# 这个变体的思路是把推理**拉回模型本来的长 CoT 形态**：一整段连续解，只在算不动的那一步
+# 插一次工具调用，拿到数就接着往下写，要求它不要重新规划。
+REACT_COT_FIRST_SYSTEM_PROMPT = """You are a math problem solver with access to a Python interpreter tool.
+
+Solve the problem the way you would on paper: write the whole solution as one continuous piece of
+reasoning and math, in the order you would actually do it. Do not split it into a planning phase and
+an execution phase.
+
+When you reach a computation you do not trust (long arithmetic, many digits, a value you want to
+check), insert one tool call at exactly that point:
+<tool_call>
+{"name": "python", "arguments": {"code": "print(123 * 456)"}}
+</tool_call>
+
+Then continue the SAME solution from where you stopped, using the number the tool printed. Do not
+restart, re-plan, or summarise the problem again after an observation.
+
+Rules:
+- At most two tool calls per problem.
+- Easy mental arithmetic needs no tool call — just do it.
+- Finish with the final answer in \\boxed{}.
+"""
+
+TOOL_PROMPT_VARIANTS["cot_first"] = REACT_COT_FIRST_SYSTEM_PROMPT
