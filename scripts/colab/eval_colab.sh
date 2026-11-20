@@ -39,7 +39,7 @@ CKPT_NAME=${3:-}
 case "${DATASET}" in
   gsm8k) FILE="${DATA}/gsm8k_test.parquet" ;;
   math)  FILE="${DATA}/math500_test.jsonl" ;;
-  *) echo "用法: $0 {zeroshot|react|tool} {gsm8k|math} [checkpoint]"; exit 1 ;;
+  *) echo "用法: $0 {zeroshot|react|tool|zeroshot_ckpt|react_ckpt} {gsm8k|math} [checkpoint]"; exit 1 ;;
 esac
 
 cd "${ROOT}"
@@ -84,7 +84,7 @@ run_zeroshot() {
   run_with_heartbeat "${out}" \
     python scripts/eval_zeroshot.py --data "${FILE}" --dataset "${DATASET}" \
       --model "${model}" --gpu-memory-utilization "${GPU_MEM}" \
-      ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
+      ${TOKEN_ARG[@]+"${TOKEN_ARG[@]}"} ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
       --out "${out}.jsonl"
 }
 
@@ -101,8 +101,8 @@ run_react() {
 case "${MODE}" in
   zeroshot) OUT="${RES}/zeroshot_${DATASET}${OUT_TAG}";   run_zeroshot "${BASE_MODEL}" "${OUT}" ;;
   react)    OUT="${RES}/react_${DATASET}${OUT_TAG}";      run_react    "${BASE_MODEL}" "${OUT}" ;;
-  tool)
-    [ -n "${CKPT_NAME}" ] || { echo "!! tool 模式要给 checkpoint 名字（如 global_step_120）"; exit 1; }
+  tool|zeroshot_ckpt|react_ckpt)
+    [ -n "${CKPT_NAME}" ] || { echo "!! ${MODE} 模式要给 checkpoint 名字（如 global_step_120）"; exit 1; }
     MODEL="${RES}/hf_grpo_tool/${CKPT_NAME}"
     # 若新开了 L4 评测会话，本地没有合并后的权重，自动从 Drive 拷到本地 SSD
     if [ ! -f "${MODEL}/config.json" ] && [ -f "${DRIVE}/hf/${CKPT_NAME}/config.json" ]; then
@@ -111,9 +111,16 @@ case "${MODE}" in
       rsync -a --timeout=600 "${DRIVE}/hf/${CKPT_NAME}" "${RES}/hf_grpo_tool/"
     fi
     [ -f "${MODEL}/config.json" ] || { echo "!! 找不到 ${MODEL}（且 Drive 无备份），先跑 finish_colab.sh"; exit 1; }
-    OUT="${RES}/tool_${DATASET}_${CKPT_NAME}${OUT_TAG}"; run_react "${MODEL}" "${OUT}"
+    case "${MODE}" in
+      # 同一份权重、换成纯 CoT prompt（不带工具）——这才是"无工具"这个自变量。
+      # 用 MAX_TURNS=1 冒充"禁止调工具"是错的（2026-11-20 实测：模型照样发起调用、
+      # observation 回不来，GSM8K 只剩 19.1%，量到的是截断的 ReAct 而不是无工具 CoT）。
+      zeroshot_ckpt) OUT="${RES}/cot_notool_${DATASET}_${CKPT_NAME}${OUT_TAG}"; run_zeroshot "${MODEL}" "${OUT}" ;;
+      react_ckpt)    OUT="${RES}/react_ckpt_${DATASET}_${CKPT_NAME}${OUT_TAG}"; run_react "${MODEL}" "${OUT}" ;;
+      *)             OUT="${RES}/tool_${DATASET}_${CKPT_NAME}${OUT_TAG}"; run_react "${MODEL}" "${OUT}" ;;
+    esac
     ;;
-  *) echo "用法: $0 {zeroshot|react|tool} {gsm8k|math} [checkpoint]"; exit 1 ;;
+  *) echo "用法: $0 {zeroshot|react|tool|zeroshot_ckpt|react_ckpt} {gsm8k|math} [checkpoint]"; exit 1 ;;
 esac
 
 (grep -h "^acc=" "${OUT}.log" 2>/dev/null || true) | tail -1 | sed "s/^/${MODE} ${DATASET} ${CKPT_NAME} /" >> "${RES}/summary_colab.txt" || true

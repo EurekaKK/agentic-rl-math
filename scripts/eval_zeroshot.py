@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agentic_rl.config import MODEL_ID  # noqa: E402
+from agentic_rl.config import MAX_RESPONSE_TOKENS, MODEL_ID  # noqa: E402
 from agentic_rl.eval.datasets import load_problems  # noqa: E402
 from agentic_rl.eval.metrics import Completion, format_summary  # noqa: E402
 from agentic_rl.eval.run import evaluate  # noqa: E402
@@ -43,6 +43,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--n", type=int, default=1, help="每题采样条数")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.85)
+    # 单轮生成的 token 上限。默认沿用 config 的 1024（评测与 GRPO rollout 共用同一套），
+    # 但纯 CoT 只有一轮，MATH 的长解很容易撞 1024 被截断（2026-11-20 实测 108/500），
+    # 复查截断影响时必须能单独放宽。
+    parser.add_argument("--max-tokens", type=int, default=MAX_RESPONSE_TOKENS)
     return parser.parse_args()
 
 
@@ -98,6 +102,7 @@ def main() -> int:
                 model=args.model,
                 n=args.n,
                 seed=args.seed,
+                max_tokens=args.max_tokens,
                 gpu_memory_utilization=args.gpu_memory_utilization,
             )
 

@@ -60,12 +60,12 @@ DAPO **不用 KL 正则**（信任域全靠 clip）。我这边是 `kl_loss_coef
 
 ## 4. 今天的三条核对清单（开卡 5 分钟能做完）
 
-1. **clip 上下界的真实默认值与开关名**
-   `grep -n "clip_ratio_high\|clip_ratio_low" third_party/verl-read/generated_ppo.yaml` → 本地看到 0.2/0.2；装着的 verl 版本是否同名同默认，要在 GPU 机上 `python -c "import verl.trainer.config as c; print(c.AlgoConfig())"`
-2. **`filter_groups` 在装着的 verl 里存不存在、键名是什么**
-   `python -c "import verl.trainer.config as c; print([k for k in dir(c) if 'Filter' in k])"`
-   存在的话，启动脚本加：`algorithm.filter_groups.enable=true algorithm.filter_groups.metric=reward`
-   ⚠️ `max_num_gen_batches=0` 的语义（0 = 不限次数？）本地无法确认，要在 GPU 机上读该字段的注释
+1. **clip 上下界的真实默认值**（2026-11-20 已在 Colab 的 verl 0.9.1 上核实）
+   `/content/verl/verl/trainer/config/_generated_ppo_*.yaml` 全是 `clip_ratio_low: 0.2` / `clip_ratio_high: 0.2` → **默认对称，没开 clip-higher**。
+2. **`filter_groups` 存在，键名与语义**（同上核实）
+   `/content/verl/verl/trainer/config/algorithm.py:43` 的 `FilterGroupsConfig`：`enable=False`、`metric=None`、`max_num_gen_batches=0`、`max_inflight_gen_batches=1`。
+   其中 **`max_num_gen_batches` 的注释是 "Non-positive values mean no upper limit"** —— 即 0 = 不限次数，与猜测一致。
+   开启方式：`algorithm.filter_groups.enable=true algorithm.filter_groups.metric=reward`
 3. **评测端 1024 vs 训练端 3072**
    `grep -n "MAX_RESPONSE_TOKENS" src/agentic_rl/config.py` → 1024。跑一组 `--max-tokens 2048` 复核 MATH-500，看那 35 条截断能救回多少
 
@@ -75,8 +75,8 @@ DAPO **不用 KL 正则**（信任域全靠 clip）。我这边是 `kl_loss_coef
 
 ## 6. 存疑 / 未核实（别当结论用）
 
-- **clip 上界的确切数值**：常见引用是 0.28，但今天没能从论文 HTML 或仓库配置里核到原文数字（抓取都被截断）。**写进论文/简历前必须核一次**。
-- **`filter_groups` 是否属于 verl v0.9.1**：本地只有源码转储，没有装着的包，无法确认。
+- **clip 上界的确切数值**：论文没抓到原文数字（HTML 抓取被截断）。已核实的是**装着的 verl 默认 0.2/0.2（对称）**，即我们确实没开这一招；DAPO 自己的 ε_high 具体值仍待核。
+- ~~`filter_groups` 是否属于 verl v0.9.1~~ → **已核实存在**，见 §4 第 2 条。
 - **DAPO 用的是"去掉 KL"，我保留 KL**：两边都跑通了，但这不代表我的设置对小模型更优——只是当前证据下更稳，属于待验证的口径差异。
 
 ## 7. 今天算学完的标准
