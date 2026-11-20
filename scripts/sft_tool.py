@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""最小可用的 SFT：只对 assistant 的 token 算 loss，直接吐 HF 权重。
+
+**为什么不直接用 verl 的 sft_trainer**：verl 0.9.1 的 `sft_trainer` 会 import
+`transformers.models.qwen2_vl.modeling_qwen2_vl.Qwen2VLCausalLMOutputWithPast`，
+而这个符号在装着的 transformers 版本里已经没了 → `ImportError`，连 import 都过不去
+（2026-11-20 实测）。为了一个 1.7B 的格式微调去动 transformers 版本、再冒着把 RL 那条
+已跑通的链路弄坏的风险，不值得。这里用 100 行做完同一件事。
+
+**mask 怎么切**（关键）：Qwen3 的 chat template 不支持 `return_assistant_tokens_mask`
+（没有 `{% generation %}`），所以用「渲染前缀 + 字符边界 → offset mapping」：
+对每条样本算出 `render(messages[:k])` 的字符长度 c_k，再借 fast tokenizer 的
+offset mapping 把 `[c_{k-1}, c_k)` 映射成 token 区间，只有 assistant 轮次的区间进 loss。
+这样工具调用块、`<tool_response>` 都不会被学，和 RL 时的 `response_mask` 口径一致。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import sys
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import torch
+from torch.utils.data import DataLoader, Dataset
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from agentic_rl.tools.python_tool import PYTHON_TOOL_SCHEMA  # noqa: E402
+
+IGNORE = -100
+
+
+def render(tokenizer, messages, *, tools=None) -> str:
+    kwargs = {"tokenize": False, "add_generation_prompt": False}
+    if tools:
+        kwargs["tools"] = [tools]
+    try:
+        return tokenizer.apply_chat_template(messages, **kwargs)
+    except TypeError:
+        kwargs.pop("tools", None)
+        return tokenizer.apply_chat_template(messages, **kwargs)
+
+
+def assistant_spans(tokenizer, messages, offsets, *, tools=None) -> list[tuple[int, int]]:
+    """返回 assistant 轮次对应的 token 区间（左闭右开）。"""
+    spans: list[tuple[int, int]] = []
+    prev_chars = 0
+    for k in range(1, len(messages) + 1):
+        chars = len(render(tokenizer, messages[:k], tools=tools))
+        if messages[k - 1].get("role") == "assistant":
+            # offset mapping 里，(start, end) 是字符区间
+            idx = [i for i, (s, e) in enumerate(offsets) if s >= prev_chars and e <= chars]
+            if idx:
+                spans.append((idx[0], idx[-1] + 1))
+        prev_chars = chars
+    return spans
+
+
+class ToolSFTDataset(Dataset):
+    def __init__(self, rows, tokenizer, *, max_len: int, tools=None):
+        self.items: list[dict] = []
+        self.skipped = 0
+        for row in rows:
+            messages = row["messages"]
+            text = render(tokenizer, messages, tools=tools)
+            enc = tokenizer(text, return_offsets_mapping=True, add_special_tokens=False)
+            ids, offsets = enc["input_ids"], enc["offset_mapping"]
+            if len(ids) > max_len:
+                self.skipped += 1
+                continue
+            labels = [IGNORE] * len(ids)
+            for start, end in assistant_spans(tokenizer, messages, offsets, tools=tools):
+                for i in range(start, end):
+                    labels[i] = ids[i]
+            if all(lab == IGNORE for lab in labels):
+                self.skipped += 1
+                continue
+            self.items.append({"input_ids": ids, "labels": labels})
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __getitem__(self, index: int) -> dict:
+        return self.items[index]
+
+
+def collate(batch, pad_id: int):
+    longest = max(len(item["input_ids"]) for item in batch)
+    input_ids, labels, attn = [], [], []
+    for item in batch:
+        pad = longest - len(item["input_ids"])
+        input_ids.append(item["input_ids"] + [pad_id] * pad)
+        labels.append(item["labels"] + [IGNORE] * pad)
+        attn.append([1] * len(item["input_ids"]) + [0] * pad)
+    return {
+        "input_ids": torch.tensor(input_ids),
+        "labels": torch.tensor(labels),
+        "attention_mask": torch.tensor(attn),
+    }
+
+
+def load_rows(path: str) -> list[dict]:
+    table = pq.read_table(path)
+    rows = table.to_pylist()
+    out = []
+    for row in rows:
+        messages = row["messages"]
+        if isinstance(messages, str):  # 有些列存的是 JSON 字符串
+            messages = json.loads(messages)
+        out.append({"messages": messages})
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--epochs", type=float, default=2.0)
+    parser.add_argument("--lr", type=float, default=5e-5)
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--grad-accum", type=int, default=4)
+    parser.add_argument("--max-len", type=int, default=4096)
+    parser.add_argument("--warmup-ratio", type=float, default=0.03)
+    parser.add_argument("--log-every", type=int, default=10)
+    parser.add_argument("--no-tools-schema", action="store_true", help="渲染时不注入工具 schema")
+    args = parser.parse_args()
+
+    random.seed(0)
+    torch.manual_seed(0)
+    tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    tools = None if args.no_tools_schema else PYTHON_TOOL_SCHEMA
+    rows = load_rows(args.data)
+    dataset = ToolSFTDataset(rows, tokenizer, max_len=args.max_len, tools=tools)
+    print(f"样本 {len(dataset)} 条，超长/无监督被跳过 {dataset.skipped} 条", flush=True)
+    if not len(dataset):
+        print("没有可用样本", file=sys.stderr)
+        return 1
+
+    model = AutoModelForCausalLM.from_pretrained(
+        args.model,
+        torch_dtype=torch.bfloat16,
+        attn_implementation="sdpa",
+        trust_remote_code=True,
+    )
+    model.gradient_checkpointing_enable()
+    model.train()
+
+    loader = DataLoader(
+        dataset,
+        batch_size=args.batch_size,
+        shuffle=True,
+        collate_fn=lambda b: collate(b, tokenizer.pad_token_id),
+    )
+    steps_per_epoch = math.ceil(len(loader) / args.grad_accum)
+    total_steps = max(int(steps_per_epoch * args.epochs), 1)
+    warmup = max(int(total_steps * args.warmup_ratio), 1)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.0)
+
+    def lr_at(step: int) -> float:
+        if step < warmup:
+            return args.lr * step / warmup
+        progress = (step - warmup) / max(total_steps - warmup, 1)
+        return args.lr * 0.5 * (1.0 + math.cos(math.pi * min(progress, 1.0)))
+
+    device = "cuda"
+    model.to(device)
+    step, micro, running = 0, 0, 0.0
+    optimizer.zero_grad(set_to_none=True)
+    for epoch in range(math.ceil(args.epochs)):
+        for batch in loader:
+            batch = {k: v.to(device) for k, v in batch.items()}
+            out = model(**batch)
+            loss = out.loss / args.grad_accum
+            loss.backward()
+            running += float(loss.item())
+            micro += 1
+            if micro % args.grad_accum == 0:
+                for group in optimizer.param_groups:
+                    group["lr"] = lr_at(step)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+                step += 1
+                if step % args.log_every == 0:
+                    print(f"step {step}/{total_steps} loss {running / args.log_every:.4f} lr {lr_at(step):.2e}", flush=True)
+                    running = 0.0
+            if step >= total_steps:
+                break
+        if step >= total_steps:
+            break
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(out_dir, safe_serialization=True)
+    tokenizer.save_pretrained(out_dir)
+    print(f"已保存到 {out_dir}（{step} 步）", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

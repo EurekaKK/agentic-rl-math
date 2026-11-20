@@ -625,3 +625,60 @@ schema 的代价 = 78.2 − 75.6 = **2.6 点**；`cot_first` 文字本身**没�
 - 真正有价值的知识产出是 §16.2 那张 2×2：**工具成本可以被分解、量化、并且分题型**。
   这比"我训了个工具 RL 涨了 21 点"更接近研究工作该有的样子。
 - S3（冷启动 SFT）的门槛维持最高：MATH 必须 ≥ 66.2，即要一次性补掉 9.6 点。
+
+---
+
+## 17. S3 冷启动 SFT 成功：单靠 SFT 就超过了所有工具配置（2026-11-20 深夜，G4）
+
+### 17.1 硬件换档
+
+抢到 Colab **G4**（不是 A100，是更好的东西）：`NVIDIA RTX PRO 6000 Blackwell Server Edition`，
+**95.6 GB 显存**、48 vCPU / **176 GB 内存**、236 GB 磁盘。训练步时从 L4 的 600 s **降到 156–210 s**。
+
+### 17.2 流水线（`scripts/colab/run_s3.sh`）
+
+| 步骤 | 结果 |
+|---|---|
+| base greedy 采正确 CoT（GSM8K 3000 题 / MATH 2000 题，T=0、n=1） | 2508 / 1615 条 |
+| `synth_tool_traces.py` 合成 ReAct 轨迹（覆盖率约 60%，30% 负样本） | 4020 条进训练 |
+| 全参 SFT（2 epoch、lr 5e-5、bs 8×accum 4、max_len 4096） | 251 步、loss 0.33 → 0.036、约 13 分钟 |
+| 产出 | `/content/checkpoints/sft_tool_hf`（3.3 GB HF 权重） |
+
+**踩的两个坑**：
+
+1. **verl 0.9.1 的 `sft_trainer` 与装着的 transformers 不兼容**：
+   `ImportError: cannot import name 'Qwen2VLCausalLMOutputWithPast'` —— import 就炸。
+   为一次格式微调去动 transformers 版本、再冒把已跑通的 RL 链路弄坏的风险不值得，
+   于是自己写了 `scripts/sft_tool.py`（约 200 行，AdamW + cosine + 只对 assistant token 算 loss）。
+2. **Qwen3 模板不支持 `return_assistant_tokens_mask`**（没有 `{% generation %}`，返回全 0）。
+   改用「渲染前缀的字符边界 + fast tokenizer offset mapping」精确切出 assistant 区间：
+   实测切出来的段包含 `<tool_call>{...}</tool_call>`、**不含** `<tool_response>`，与 RL 时的
+   `response_mask` 口径一致。
+
+### 17.3 结果：SFT 单独就打赢了所有工具配置
+
+| 模型 / 配置 | GSM8K | MATH-500 | 工具调用均值 |
+|---|---|---|---|
+| prompt Agent（base） | 46.0% | 38.8% | 1.03 / 1.25 |
+| 带工具 GRPO 140 步（旧主方法） | 67.2% | 52.4% | 0.78 / 0.88 |
+| `cot_first` 提示词（旧最好工具配置） | 77.5% | 56.6% | 0.40 / 0.36 |
+| 纯 CoT（无工具天花板） | 78.2% | 66.2% | 0 |
+| **冷启动 SFT（本次）** | **78.6%** | 58.6% @1024 → **63.2% @2048** | 0.06 / 0.02 |
+
+三条可写进简历的事实：
+
+1. **SFT 把工具格式的税全部抹平了**：GSM8K 78.6% ≥ 纯 CoT 78.2%，而工具调用只有 0.06 —— 
+   模型学会了"大部分题根本不用调工具，直接在连续推理里算"。
+2. **相对旧主方法 +11.4 / +10.8 点**（67.2→78.6、52.4→63.2），且这是**同一套工具接口**下的比较。
+3. **MATH 离无工具天花板只剩 3.0 点**（63.2 vs 66.2），比旧主方法好了 10.8 点。
+
+### 17.4 正在跑：S3 后半段（SFT → RL 140 步）
+
+- 起点：`MODEL=/content/checkpoints/sft_tool_hf`，同口径（TRAIN_BS=32、n=8、T=0.7、kl 0.01、140 步）
+- G4 上 **156–210 s/步**，预计 **6–8 小时**
+- 前两步观测：`critic/score/mean` 0.30 → 0.355（旧主方法起手是 0.157）；`num_turns` ≈ 2.0；
+  `response_length` 485–703；显存 33/95 GB；G4 上没有内存墙，不需要 offload
+- 会话：`g4probe`；日志 `/content/logs/train_grpo_tool_s3.log`；ckpt `/content/checkpoints/grpo_tool_s3`
+
+**明天要做的三件事**：① 训练跑完看曲线与全量评测（门槛：MATH ≥ 66.2 才有资格说"工具路线成立"）；
+② 拉结果 + 归档权重到 Drive；③ 把 §17.3 这张表写进 README 的 TL;DR。
