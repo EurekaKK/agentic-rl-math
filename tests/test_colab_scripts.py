@@ -233,3 +233,33 @@ def test_eval_colab_accepts_max_tokens_override():
     script = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
     assert "--max-tokens" in script
     assert "MAX_TOKENS" in script
+
+
+def test_prompt_variants_exist_and_differ():
+    """S1.5 prompt 消融：三个变体必须真的不同，且 plan_first 里要有「先写计划」的要求。"""
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+    from agentic_rl.prompts import TOOL_PROMPT_VARIANTS
+
+    assert set(TOOL_PROMPT_VARIANTS) == {"default", "plan_first", "selective"}
+    base = TOOL_PROMPT_VARIANTS["default"]
+    plan = TOOL_PROMPT_VARIANTS["plan_first"]
+    selective = TOOL_PROMPT_VARIANTS["selective"]
+    assert plan.startswith(base) and len(plan) > len(base)
+    assert selective.startswith(plan) and len(selective) > len(plan)
+    assert "plan" in plan.lower()
+    assert "tool call" in selective.lower()
+
+
+def test_eval_cli_and_colab_script_expose_prompt_variant():
+    """变体必须能通过 CLI 和 Colab 脚本配置，且输出名带变体后缀（否则会覆盖 default 的结果）。"""
+    ev = (REPO_ROOT / "scripts" / "eval_react.py").read_text()
+    assert "--prompt-variant" in ev
+    assert "TOOL_PROMPT_VARIANTS[args.prompt_variant]" in ev
+
+    colab = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
+    assert "PROMPT_VARIANT" in colab
+    assert '_${PROMPT_VARIANT}"' in colab or "${OUT_TAG}_${PROMPT_VARIANT}" in colab
+    assert 'PROMPT_ARG=(--prompt-variant "${PROMPT_VARIANT}"' in colab
+    assert "MAX_MODEL_LEN" in colab, "多轮上下文上限必须能从环境覆盖（4096 会打挂评测）"

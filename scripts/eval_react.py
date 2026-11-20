@@ -30,7 +30,7 @@ from agentic_rl.eval.datasets import load_problems  # noqa: E402
 from agentic_rl.eval.generate import generate_batch  # noqa: E402
 from agentic_rl.eval.metrics import format_summary  # noqa: E402
 from agentic_rl.eval.react_eval import evaluate_react  # noqa: E402
-from agentic_rl.prompts import REACT_TOOL_SYSTEM_PROMPT  # noqa: E402
+from agentic_rl.prompts import TOOL_PROMPT_VARIANTS  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -44,7 +44,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=TEMPERATURE)
     parser.add_argument("--out", default=None, help="明细 jsonl 输出路径")
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.85)
-    parser.add_argument("--max-model-len", type=int, default=4096)
+    # 4096 不够：多轮工具调用下 obs 会累积，实测有一条 prompt 到 4097 token，
+    # vLLM 直接抛 VLLMValidationError 把整个评测打挂（2026-11-20，500 条里写到 462 条就崩）。
+    # 训练端用的是 4352，这里留足余量；仍可用 --max-model-len 覆盖。
+    parser.add_argument("--max-model-len", type=int, default=8192)
+    # S1.5：只改 system prompt 的消融开关（default / plan_first / selective）
+    parser.add_argument("--prompt-variant", default="default", choices=sorted(TOOL_PROMPT_VARIANTS))
     return parser.parse_args()
 
 
@@ -88,10 +93,13 @@ def main() -> int:
         render=render,
         generate=generate,
         max_turns=args.max_turns,
-        system_prompt=REACT_TOOL_SYSTEM_PROMPT,
+        system_prompt=TOOL_PROMPT_VARIANTS[args.prompt_variant],
         out_path=args.out,
     )
-    print(format_summary(f"react agent ({args.dataset})", summary))
+    label = f"react agent ({args.dataset})"
+    if args.prompt_variant != "default":
+        label += f" [{args.prompt_variant}]"
+    print(format_summary(label, summary))
     if args.out:
         print(f"明细已写入 {args.out}")
     return 0

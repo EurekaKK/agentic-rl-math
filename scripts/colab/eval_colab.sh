@@ -24,12 +24,17 @@ DRIVE=${DRIVE:-/content/drive/MyDrive/agentic_rl}
 GPU_MEM=${GPU_MEM:-0.85}
 MAX_TURNS=${MAX_TURNS:-4}
 MAX_TOKENS=${MAX_TOKENS:-}
+# S1.5：只改 system prompt 的消融（default / plan_first / selective）
+PROMPT_VARIANT=${PROMPT_VARIANT:-default}
+# 多轮上下文上限：4096 会被一条长轨迹打挂（见 scripts/eval_react.py 的注释）
+MAX_MODEL_LEN=${MAX_MODEL_LEN:-8192}
 LIMIT=${LIMIT:-}
 # 输出名默认只带数据集和 checkpoint。MAX_TURNS/MAX_TOKENS 与主实验口径不同时必须加后缀，
 # 否则 S1 干预评测（--max-turns 1）会直接覆盖 Day 33 的 step140 明细（2026-11-20 发现）。
 OUT_TAG=${OUT_TAG:-}
 [ "${MAX_TURNS}" = "4" ] || OUT_TAG="${OUT_TAG}_turns${MAX_TURNS}"
 [ -z "${MAX_TOKENS}" ] || OUT_TAG="${OUT_TAG}_tok${MAX_TOKENS}"
+[ "${PROMPT_VARIANT}" = "default" ] || OUT_TAG="${OUT_TAG}_${PROMPT_VARIANT}"
 HEARTBEAT_SEC=${HEARTBEAT_SEC:-20}
 
 MODE=${1:-}
@@ -52,6 +57,7 @@ LIMIT_ARG=()
 [ -n "${LIMIT}" ] && LIMIT_ARG=(--limit "${LIMIT}")
 TOKEN_ARG=()
 [ -z "${MAX_TOKENS}" ] || TOKEN_ARG=(--max-tokens "${MAX_TOKENS}")
+PROMPT_ARG=(--prompt-variant "${PROMPT_VARIANT}" --max-model-len "${MAX_MODEL_LEN}")
 
 run_with_heartbeat() {
   local out=$1
@@ -93,7 +99,7 @@ run_react() {
   run_with_heartbeat "${out}" \
     python scripts/eval_react.py --data "${FILE}" --dataset "${DATASET}" \
       --model "${model}" --max-turns "${MAX_TURNS}" \
-      ${TOKEN_ARG[@]+"${TOKEN_ARG[@]}"} \
+      ${TOKEN_ARG[@]+"${TOKEN_ARG[@]}"} ${PROMPT_ARG[@]+"${PROMPT_ARG[@]}"} \
       --gpu-memory-utilization "${GPU_MEM}" ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
       --out "${out}.jsonl"
 }

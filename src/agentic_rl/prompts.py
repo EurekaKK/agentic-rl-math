@@ -53,3 +53,37 @@ everything a computation needs into one snippet.
 
 When you know the final answer, stop calling the tool and write it in \\boxed{}.
 """
+
+
+# ---------------------------------------------------------------------------
+# S1.5 prompt 消融（2026-11-20）：S1 已证明「同一份权重、拿掉工具后 GSM8K +11.0、
+# MATH +13.8」，差距在**格式**而不在能力。这里用三个只改 system prompt 的变体，
+# 定位到底是格式的哪一部分压掉了建模：
+#   - default   ：主实验用的那段（工具优先，没有要求先写计划）
+#   - plan_first：要求先写清"已知/所求/算式顺序"，再决定调不调工具
+#   - selective ：在上面的基础上再加一句"一两步小算术不值得调工具"
+# ---------------------------------------------------------------------------
+_PLAN_FIRST_ADDENDUM = """
+Before you call the tool for the first time, write the plan in plain text:
+- the quantities the problem gives and what is being asked;
+- the ordered arithmetic steps you intend to carry out;
+- then, and only then, call the tool for one step at a time.
+
+After each observation, re-read your plan and check whether the number you got is the
+quantity the plan asked for. If it is not, fix the plan instead of continuing.
+"""
+
+_SELECTIVE_ADDENDUM = """
+A step that needs only one or two small operations is not worth a tool call: do it in
+your head and keep going. Reserve the tool for long arithmetic, brute force, or verifying
+a value you are unsure about.
+"""
+
+REACT_PLAN_FIRST_SYSTEM_PROMPT = REACT_TOOL_SYSTEM_PROMPT + _PLAN_FIRST_ADDENDUM
+REACT_SELECTIVE_SYSTEM_PROMPT = REACT_TOOL_SYSTEM_PROMPT + _PLAN_FIRST_ADDENDUM + _SELECTIVE_ADDENDUM
+
+TOOL_PROMPT_VARIANTS = {
+    "default": REACT_TOOL_SYSTEM_PROMPT,
+    "plan_first": REACT_PLAN_FIRST_SYSTEM_PROMPT,
+    "selective": REACT_SELECTIVE_SYSTEM_PROMPT,
+}
