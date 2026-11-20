@@ -50,6 +50,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-model-len", type=int, default=8192)
     # S1.5：只改 system prompt 的消融开关（default / plan_first / selective）
     parser.add_argument("--prompt-variant", default="default", choices=sorted(TOOL_PROMPT_VARIANTS))
+    # S1.7：不往 chat template 传 tools=（schema 消失），但系统提示词和解析/执行链路不变。
+    # 用来把「schema 在场」和「提示词文字」拆成两个自变量——S1.6 里 MATH 还剩 7 点损耗，
+    # 4096 token 也救不回来，怀疑就是 schema 把模型推进了另一种分布。
+    parser.add_argument("--no-tool-schema", action="store_true", help="不注入工具 schema（仍可凭文本标签调用）")
     return parser.parse_args()
 
 
@@ -62,7 +66,11 @@ def main() -> int:
     os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
     tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
     # 工具 schema 走模板的 tools=，而不是写在 system prompt 正文里（Day 20 实测）
-    render = build_render(tokenizer, tools=PYTHON_TOOL, thinking=ENABLE_THINKING)
+    render = build_render(
+        tokenizer,
+        tools=None if args.no_tool_schema else PYTHON_TOOL,
+        thinking=ENABLE_THINKING,
+    )
 
     from vllm import LLM
 
@@ -99,6 +107,8 @@ def main() -> int:
     label = f"react agent ({args.dataset})"
     if args.prompt_variant != "default":
         label += f" [{args.prompt_variant}]"
+    if args.no_tool_schema:
+        label += " [no-schema]"
     print(format_summary(label, summary))
     if args.out:
         print(f"明细已写入 {args.out}")

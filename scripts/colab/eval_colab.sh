@@ -28,6 +28,8 @@ MAX_TOKENS=${MAX_TOKENS:-}
 PROMPT_VARIANT=${PROMPT_VARIANT:-default}
 # 多轮上下文上限：4096 会被一条长轨迹打挂（见 scripts/eval_react.py 的注释）
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-8192}
+# S1.7：TOOL_SCHEMA=off 时不注入 tools=（schema 消失，但仍能凭 <tool_call> 文本调用）
+TOOL_SCHEMA=${TOOL_SCHEMA:-on}
 LIMIT=${LIMIT:-}
 # 输出名默认只带数据集和 checkpoint。MAX_TURNS/MAX_TOKENS 与主实验口径不同时必须加后缀，
 # 否则 S1 干预评测（--max-turns 1）会直接覆盖 Day 33 的 step140 明细（2026-11-20 发现）。
@@ -35,6 +37,7 @@ OUT_TAG=${OUT_TAG:-}
 [ "${MAX_TURNS}" = "4" ] || OUT_TAG="${OUT_TAG}_turns${MAX_TURNS}"
 [ -z "${MAX_TOKENS}" ] || OUT_TAG="${OUT_TAG}_tok${MAX_TOKENS}"
 [ "${PROMPT_VARIANT}" = "default" ] || OUT_TAG="${OUT_TAG}_${PROMPT_VARIANT}"
+[ "${TOOL_SCHEMA}" = "on" ] || OUT_TAG="${OUT_TAG}_noschema"
 HEARTBEAT_SEC=${HEARTBEAT_SEC:-20}
 
 MODE=${1:-}
@@ -58,6 +61,7 @@ LIMIT_ARG=()
 TOKEN_ARG=()
 [ -z "${MAX_TOKENS}" ] || TOKEN_ARG=(--max-tokens "${MAX_TOKENS}")
 PROMPT_ARG=(--prompt-variant "${PROMPT_VARIANT}" --max-model-len "${MAX_MODEL_LEN}")
+[ "${TOOL_SCHEMA}" = "on" ] || PROMPT_ARG+=(--no-tool-schema)
 
 run_with_heartbeat() {
   local out=$1

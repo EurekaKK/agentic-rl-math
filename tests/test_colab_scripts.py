@@ -266,3 +266,15 @@ def test_eval_cli_and_colab_script_expose_prompt_variant():
     assert '_${PROMPT_VARIANT}"' in colab or "${OUT_TAG}_${PROMPT_VARIANT}" in colab
     assert 'PROMPT_ARG=(--prompt-variant "${PROMPT_VARIANT}"' in colab
     assert "MAX_MODEL_LEN" in colab, "多轮上下文上限必须能从环境覆盖（4096 会打挂评测）"
+
+
+def test_no_tool_schema_flag_is_exposed_and_tagged():
+    """S1.7：schema 隔离实验必须能关掉 tools=，且输出名带 noschema（否则覆盖 cot_first 结果）。"""
+    ev = (REPO_ROOT / "scripts" / "eval_react.py").read_text()
+    assert "--no-tool-schema" in ev
+    assert "tools=None if args.no_tool_schema" in ev
+
+    colab = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
+    assert "TOOL_SCHEMA" in colab
+    assert "_noschema" in colab
+    assert "PROMPT_ARG+=(--no-tool-schema)" in colab
