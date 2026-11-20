@@ -49,8 +49,8 @@ log "===== S1.6 开始（checkpoint=${CKPT}）====="
 run_one gsm8k
 run_one math
 
-G=$(acc_of "tool_gsm8k_${CKPT}_cot_first_tok2048")
-M=$(acc_of "tool_math_${CKPT}_cot_first_tok2048")
+G=$(acc_of "tool_gsm8k_${CKPT}_tok2048_cot_first")
+M=$(acc_of "tool_math_${CKPT}_tok2048_cot_first")
 
 {
   echo "S1.6 cot_first 判读表（$(date '+%Y-%m-%d %H:%M:%S')）"
