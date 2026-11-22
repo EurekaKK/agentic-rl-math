@@ -107,7 +107,8 @@
 <div class="bars">
   <div class="row"><div class="lab">prompt Agent（base）</div><div class="track"><div class="fill dim" style="width:46%"></div></div><div class="val">46.0%</div></div>
   <div class="row"><div class="lab">从 base 直接工具 RL 140 步</div><div class="track"><div class="fill" style="width:67.2%"></div></div><div class="val">67.2%</div></div>
-  <div class="row"><div class="lab">+ 提示词改连续解</div><div class="track"><div class="fill" style="width:77.5%"></div></div><div class="val">77.5%</div></div>
+  <div class="row"><div class="lab">base（未训练）+ 连续解</div><div class="track"><div class="fill dim" style="width:74.9%"></div></div><div class="val">74.9%</div></div>
+  <div class="row"><div class="lab">+ 提示词改连续解（step140）</div><div class="track"><div class="fill" style="width:77.5%"></div></div><div class="val">77.5%</div></div>
   <div class="row"><div class="lab">冷启动 SFT（253 步）</div><div class="track"><div class="fill good" style="width:78.6%"></div></div><div class="val">78.6%</div></div>
   <div class="row"><div class="lab">SFT + 工具 RL 140 步</div><div class="track"><div class="fill good" style="width:78.2%"></div></div><div class="val">78.2%</div></div>
   <div class="row"><div class="lab">纯 CoT 天花板（无工具）</div><div class="track"><div class="fill warn" style="width:78.2%"></div></div><div class="val">78.2%</div></div>
@@ -117,7 +118,8 @@
 <div class="bars">
   <div class="row"><div class="lab">prompt Agent（base）</div><div class="track"><div class="fill dim" style="width:38.8%"></div></div><div class="val">38.8%</div></div>
   <div class="row"><div class="lab">从 base 直接工具 RL 140 步</div><div class="track"><div class="fill" style="width:52.4%"></div></div><div class="val">52.4%</div></div>
-  <div class="row"><div class="lab">+ 提示词改连续解</div><div class="track"><div class="fill" style="width:56.6%"></div></div><div class="val">56.6%</div></div>
+  <div class="row"><div class="lab">base（未训练）+ 连续解</div><div class="track"><div class="fill dim" style="width:52.2%"></div></div><div class="val">52.2%</div></div>
+  <div class="row"><div class="lab">+ 提示词改连续解（step140）</div><div class="track"><div class="fill" style="width:56.6%"></div></div><div class="val">56.6%</div></div>
   <div class="row"><div class="lab">冷启动 SFT（253 步）</div><div class="track"><div class="fill good" style="width:63.2%"></div></div><div class="val">63.2%</div></div>
   <div class="row"><div class="lab">SFT + 工具 RL 140 步</div><div class="track"><div class="fill good" style="width:64.8%"></div></div><div class="val">64.8%</div></div>
   <div class="row"><div class="lab">纯 CoT 天花板（无工具）</div><div class="track"><div class="fill warn" style="width:66.2%"></div></div><div class="val">66.2%</div></div>
@@ -154,6 +156,19 @@
 </div>
 <p class="muted">两个税合计 9.6（可加模型预测 8.8，交互项 −0.8）→ 说明<b>不是同一个机制</b>，而是两件独立的事在叠加；
 单独去掉任何一边都只能收回约一半。</p>
+
+<div class="card" style="margin-top:18px">
+  <h3 style="margin-top:0">提示词 vs 训练：谁真的在起作用</h3>
+  <table style="margin-bottom:0">
+    <tr><th>配置（同接口同判分器）</th><th class="num">GSM8K</th><th class="num">MATH</th></tr>
+    <tr><td>base + 原始 ReAct</td><td class="num">46.0%</td><td class="num">38.8%</td></tr>
+    <tr class="hi"><td>base + <code>cot_first</code>（零训练）</td><td class="num">74.9%</td><td class="num">52.2%</td></tr>
+    <tr><td>step140 + <code>cot_first</code></td><td class="num">77.5%</td><td class="num">56.6%</td></tr>
+    <tr><td>base + 纯 CoT（天花板）</td><td class="num">78.2%</td><td class="num">64.2%</td></tr>
+  </table>
+  <p class="muted" style="margin:12px 0 0">GSM8K 的 29 点缺口里 <b>28.9 点由提示词解释，RL 只占 +2.6</b>；
+  MATH 上 RL 有 +4.4 的真实贡献，但总量仍低于「不用工具」。</p>
+</div>
 
 <h3>GSM8K 上，提示词能把 schema 的账接住</h3>
 <div class="chain">
