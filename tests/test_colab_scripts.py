@@ -283,7 +283,8 @@ def test_no_tool_schema_flag_is_exposed_and_tagged():
 def test_eval_colab_allows_custom_data_file():
     """E1 用自建题集，但要走同一套 gsm8k 数值判分；脚本必须支持 DATA_FILE 覆盖。"""
     script = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
-    assert 'FILE=${DATA_FILE:-${FILE}}' in script, "要有 DATA_FILE 覆盖，且必须在 case 之后生效"
+    assert 'DATA_FILE=${DATA_FILE:-}' in script, "set -u 下必须给默认值，否则没设就崩"
+    assert 'FILE="${DATA_FILE}"' in script and 'DATASET="gsm8k"' in script, "自建题集要沿用 gsm8k 数值判分，否则 MATH 抽取器读不懂 #### N 导致全 0"
 
 
 def test_eval_colab_supports_tag_suffix():

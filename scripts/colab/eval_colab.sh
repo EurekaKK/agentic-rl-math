@@ -35,6 +35,7 @@ TOOL_SCHEMA=${TOOL_SCHEMA:-on}
 TAG=${TAG:-}
 # 精度：auto 交给脚本判断（Turing 卡上 bf16 会报错或极慢，用 float16 更稳）
 DTYPE=${DTYPE:-auto}
+DATA_FILE=${DATA_FILE:-}
 LIMIT=${LIMIT:-}
 # 输出名默认只带数据集和 checkpoint。MAX_TURNS/MAX_TOKENS 与主实验口径不同时必须加后缀，
 # 否则 S1 干预评测（--max-turns 1）会直接覆盖 Day 33 的 step140 明细（2026-11-20 发现）。
@@ -56,8 +57,13 @@ case "${DATASET}" in
   *) echo "用法: $0 {zeroshot|react|tool|zeroshot_ckpt|react_ckpt} {gsm8k|math} [checkpoint]"; exit 1 ;;
 esac
 
-# DATA_FILE 覆盖：E1 之类自建题集要能走同一套判分（沿用 DATASET 的判分口径）
-FILE=${DATA_FILE:-${FILE}}
+# 自建题集时走 gsm8k 的数值判分，不是调用方传入的 DATASET。
+# 2026-11-24 实测：E3 误把 DATASET 设成 math，MATH 抽取器读不懂 GSM8K 的 `#### N`，
+# 200 条全部判 0（模型答案明明是对的）。这一处修正把那两格救回来。
+if [ -n "${DATA_FILE}" ]; then
+  FILE="${DATA_FILE}"
+  DATASET="gsm8k"
+fi
 
 cd "${ROOT}"
 mkdir -p "${RES}"

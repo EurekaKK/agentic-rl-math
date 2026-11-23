@@ -28,7 +28,7 @@ has_drive() { touch /content/drive/MyDrive/.wt 2>/dev/null && rm -f /content/dri
 run() {  # $1 描述  $2 mode  $3 dataset  $4 额外 env
   local desc=$1 mode=$2 ds=$3 extra=${4:-}
   log "▶ ${desc}"
-  if env $extra DATA_FILE="${DATA_FILE}" bash scripts/colab/eval_colab.sh "$mode" "$ds" "$CKPT" 2>&1 | tee -a "$LOG" | tail -2; then
+  if env $extra DATA_FILE="${DATA_FILE_OVERRIDE:-${DATA_FILE}}" bash scripts/colab/eval_colab.sh "$mode" "$ds" "$CKPT" 2>&1 | tee -a "$LOG" | tail -2; then
     log "✔ ${desc}"
   else
     log "✘ ${desc}（继续下一组）"
