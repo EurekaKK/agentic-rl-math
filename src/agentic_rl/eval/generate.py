@@ -67,6 +67,7 @@ def generate_batch(
     seed: int | None = None,
     gpu_memory_utilization: float = 0.85,
     max_model_len: int = 2048,
+    dtype: str = "bfloat16",
 ) -> list[list[Completion]]:
     """用 vLLM 批量生成，返回每个 prompt 的 ``n`` 条回答。
 
@@ -76,6 +77,10 @@ def generate_batch(
     返回 :class:`~agentic_rl.eval.metrics.Completion` 而不是纯字符串，是为了带上
     ``finish_reason``：``length`` 说明撞到 ``max_tokens`` 被截断，这种「没写完」
     要和「答错了」分开统计。
+
+    ``dtype`` 默认 bf16（与主实验一致），但 T4 这类 Turing 卡**不支持 bf16**：
+    vLLM 会报「Bfloat16 is only supported on GPUs with compute capability of at least 8.0」，
+    所以评测入口必须能显式传 ``float16``（2026-11-23 在 T4 上实测）。
     """
     import os
 
@@ -85,7 +90,7 @@ def generate_batch(
     if llm is None:
         llm = LLM(
             model=model,
-            dtype="bfloat16",
+            dtype=dtype,
             gpu_memory_utilization=gpu_memory_utilization,
             max_model_len=max_model_len,
         )

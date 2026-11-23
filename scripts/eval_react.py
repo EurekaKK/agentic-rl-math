@@ -48,6 +48,10 @@ def parse_args() -> argparse.Namespace:
     # vLLM 直接抛 VLLMValidationError 把整个评测打挂（2026-11-20，500 条里写到 462 条就崩）。
     # 训练端用的是 4352，这里留足余量；仍可用 --max-model-len 覆盖。
     parser.add_argument("--max-model-len", type=int, default=8192)
+    # T4 这类 Turing 卡不支持原生 bf16，vLLM 会直接报错。默认 auto：
+    # 支持 bf16 就用 bf16，否则退 fp16。日志里会打印实际 dtype，
+    # 因为**跨硬件/跨 dtype 的数字不能直接相减**（E2 方差实验必须在同一台机器上重复）。
+    parser.add_argument("--dtype", default="auto", choices=["auto", "bfloat16", "float16"])
     # S1.5：只改 system prompt 的消融开关（default / plan_first / selective）
     parser.add_argument("--prompt-variant", default="default", choices=sorted(TOOL_PROMPT_VARIANTS))
     # S1.7：不往 chat template 传 tools=（schema 消失），但系统提示词和解析/执行链路不变。
@@ -72,13 +76,20 @@ def main() -> int:
         thinking=ENABLE_THINKING,
     )
 
+    import torch
+
+    dtype = args.dtype
+    if dtype == "auto":
+        dtype = "bfloat16" if torch.cuda.is_bf16_supported() else "float16"
+    print(f"[eval] dtype={dtype} bf16_supported={torch.cuda.is_bf16_supported()}", flush=True)
+
     from vllm import LLM
 
     os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
     # 跨轮复用同一个 vLLM 引擎：否則第 2 轮再调 generate_batch(llm=None) 会起第二个 EngineCore 抢占 85% 显存直接崩掉
     llm = LLM(
         model=args.model,
-        dtype="bfloat16",
+        dtype=dtype,
         gpu_memory_utilization=args.gpu_memory_utilization,
         max_model_len=args.max_model_len,
     )

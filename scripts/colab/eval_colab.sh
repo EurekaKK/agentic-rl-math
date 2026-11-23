@@ -30,6 +30,11 @@ PROMPT_VARIANT=${PROMPT_VARIANT:-default}
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-8192}
 # S1.7：TOOL_SCHEMA=off 时不注入 tools=（schema 消失，但仍能凭 <tool_call> 文本调用）
 TOOL_SCHEMA=${TOOL_SCHEMA:-on}
+# TAG：额外后缀。E1 换题集、E2 重复跑、E3 补格子时必须靠它区分，
+# 否则会覆盖已有的主实验明细（这份脚本以前就踩过覆盖的坑）。
+TAG=${TAG:-}
+# 精度：auto 交给脚本判断（Turing 卡上 bf16 会报错或极慢，用 float16 更稳）
+DTYPE=${DTYPE:-auto}
 LIMIT=${LIMIT:-}
 # 输出名默认只带数据集和 checkpoint。MAX_TURNS/MAX_TOKENS 与主实验口径不同时必须加后缀，
 # 否则 S1 干预评测（--max-turns 1）会直接覆盖 Day 33 的 step140 明细（2026-11-20 发现）。
@@ -38,6 +43,7 @@ OUT_TAG=${OUT_TAG:-}
 [ -z "${MAX_TOKENS}" ] || OUT_TAG="${OUT_TAG}_tok${MAX_TOKENS}"
 [ "${PROMPT_VARIANT}" = "default" ] || OUT_TAG="${OUT_TAG}_${PROMPT_VARIANT}"
 [ "${TOOL_SCHEMA}" = "on" ] || OUT_TAG="${OUT_TAG}_noschema"
+OUT_TAG="${OUT_TAG}${TAG}"
 HEARTBEAT_SEC=${HEARTBEAT_SEC:-20}
 
 MODE=${1:-}
@@ -63,7 +69,7 @@ LIMIT_ARG=()
 [ -n "${LIMIT}" ] && LIMIT_ARG=(--limit "${LIMIT}")
 TOKEN_ARG=()
 [ -z "${MAX_TOKENS}" ] || TOKEN_ARG=(--max-tokens "${MAX_TOKENS}")
-PROMPT_ARG=(--prompt-variant "${PROMPT_VARIANT}" --max-model-len "${MAX_MODEL_LEN}")
+PROMPT_ARG=(--prompt-variant "${PROMPT_VARIANT}" --max-model-len "${MAX_MODEL_LEN}" --dtype "${DTYPE}")
 [ "${TOOL_SCHEMA}" = "on" ] || PROMPT_ARG+=(--no-tool-schema)
 
 run_with_heartbeat() {
@@ -97,7 +103,7 @@ run_zeroshot() {
   run_with_heartbeat "${out}" \
     python scripts/eval_zeroshot.py --data "${FILE}" --dataset "${DATASET}" \
       --model "${model}" --gpu-memory-utilization "${GPU_MEM}" \
-      ${TOKEN_ARG[@]+"${TOKEN_ARG[@]}"} ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
+      --dtype "${DTYPE}" ${TOKEN_ARG[@]+"${TOKEN_ARG[@]}"} ${LIMIT_ARG[@]+"${LIMIT_ARG[@]}"} \
       --out "${out}.jsonl"
 }
 

@@ -286,11 +286,17 @@ def test_eval_colab_allows_custom_data_file():
     assert 'FILE=${DATA_FILE:-${FILE}}' in script, "要有 DATA_FILE 覆盖，且必须在 case 之后生效"
 
 
-def test_run_e1_covers_three_configs_and_family_verdict():
-    """E1 必须跑 A/B/C 三配置，并按家族拆判读（控制组 easy 单列）。"""
-    script = (REPO_ROOT / "scripts" / "colab" / "run_e1.sh").read_text()
-    for token in ["base+纯CoT", "base+连续解", "step140+连续解"]:
+def test_eval_colab_supports_tag_suffix():
+    """E1/E2/E3 要在同一模式下产出多份结果，靠 TAG 区分；否则会覆盖主实验明细。"""
+    script = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
+    assert "TAG=${TAG:-}" in script
+    assert 'OUT_TAG="${OUT_TAG}${TAG}"' in script
+
+
+def test_run_enhance_covers_e1_e2_e3():
+    """批次脚本必须真的包含三组实验，且 E1-C 要能优雅跳过（无 Drive / 无权重）。"""
+    script = (REPO_ROOT / "scripts" / "colab" / "run_enhance.sh").read_text()
+    for token in ["E1-A", "E1-B", "E1-C", "E3 plain+schema", "E3 cot_first+无schema", "E2 重复#1", "E2 重复#2"]:
         assert token in script, token
-    assert "PROMPT_VARIANT=cot_first" in script
-    assert 'order = ["big_mul", "big_div", "long_sum", "mod_pow", "iterate", "easy"]' in script
-    assert "缺数据" in script, "缺结果文件要显式报出来，而不是静默 pass"
+    assert "has_drive" in script and "跳过 E1-C" in script
+    assert "TAG=_musttool" in script and "TAG=_e3" in script and "TAG=_rep1" in script

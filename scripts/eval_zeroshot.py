@@ -47,6 +47,9 @@ def parse_args() -> argparse.Namespace:
     # 但纯 CoT 只有一轮，MATH 的长解很容易撞 1024 被截断（2026-11-20 实测 108/500），
     # 复查截断影响时必须能单独放宽。
     parser.add_argument("--max-tokens", type=int, default=MAX_RESPONSE_TOKENS)
+    # T4（Turing，cc 7.5）不支持 bf16；默认 auto 在 bf16 不可用时退 fp16。
+    # 注意：跨 dtype 的准确率不能直接相减，所以 E2 方差实验要在同一台机器上重复。
+    parser.add_argument("--dtype", default="auto", choices=["auto", "bfloat16", "float16"])
     return parser.parse_args()
 
 
@@ -86,6 +89,13 @@ def main() -> int:
         # 读现成回答时不需要真 prompt，占位即可（generate 不读 prompts）。
         prompt_fn = lambda problem: problem.question  # noqa: E731
     else:
+        import torch
+
+        dtype = args.dtype
+        if dtype == "auto":
+            dtype = "bfloat16" if torch.cuda.is_bf16_supported() else "float16"
+        print(f"[eval] dtype={dtype}", flush=True)
+
         from transformers import AutoTokenizer
 
         from agentic_rl.eval.generate import build_prompt, generate_batch
@@ -103,6 +113,7 @@ def main() -> int:
                 n=args.n,
                 seed=args.seed,
                 max_tokens=args.max_tokens,
+                dtype=dtype,
                 gpu_memory_utilization=args.gpu_memory_utilization,
             )
 
