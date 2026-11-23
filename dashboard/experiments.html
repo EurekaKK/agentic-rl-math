@@ -302,8 +302,8 @@
   <tr><th>问题</th><th>状态</th><th>为什么现在这么排</th><th class="num">成本</th></tr>
   <tr class="hi">
     <td><b>工具真正该赢在哪？</b></td>
-    <td><span class="pill obs">未答 · 第一优先</span></td>
-    <td>唯一能翻盘的假设。现有数据里工具被调用得太少（SFT 后 0.02–0.06），从没测过「必须用工具」的题。做法：合成大数乘除／迭代／模运算的小集，跑 base 纯 CoT、base+连续解、step140+连续解 三配置。</td>
+    <td><span class="pill causal">题集已就绪 · 待上机</span></td>
+    <td>唯一能翻盘的假设。现有题集是推理题，工具价值被读题错误淹没。已合成 200 题 × 6 家族（大数乘除／长串求和／模幂／递推 + 两位乘法控制组），<code>run_e1.sh</code> 跑三配置并按家族拆判读。</td>
     <td class="num">~0.3–0.6 CU</td>
   </tr>
   <tr class="hi">

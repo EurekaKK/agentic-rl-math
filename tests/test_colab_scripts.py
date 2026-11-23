@@ -278,3 +278,19 @@ def test_no_tool_schema_flag_is_exposed_and_tagged():
     assert "TOOL_SCHEMA" in colab
     assert "_noschema" in colab
     assert "PROMPT_ARG+=(--no-tool-schema)" in colab
+
+
+def test_eval_colab_allows_custom_data_file():
+    """E1 用自建题集，但要走同一套 gsm8k 数值判分；脚本必须支持 DATA_FILE 覆盖。"""
+    script = (REPO_ROOT / "scripts" / "colab" / "eval_colab.sh").read_text()
+    assert 'FILE=${DATA_FILE:-${FILE}}' in script, "要有 DATA_FILE 覆盖，且必须在 case 之后生效"
+
+
+def test_run_e1_covers_three_configs_and_family_verdict():
+    """E1 必须跑 A/B/C 三配置，并按家族拆判读（控制组 easy 单列）。"""
+    script = (REPO_ROOT / "scripts" / "colab" / "run_e1.sh").read_text()
+    for token in ["base+纯CoT", "base+连续解", "step140+连续解"]:
+        assert token in script, token
+    assert "PROMPT_VARIANT=cot_first" in script
+    assert 'order = ["big_mul", "big_div", "long_sum", "mod_pow", "iterate", "easy"]' in script
+    assert "缺数据" in script, "缺结果文件要显式报出来，而不是静默 pass"

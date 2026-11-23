@@ -29,8 +29,9 @@ done
 for f in gsm8k_train.parquet math_train.parquet gsm8k_train_tool.parquet math_train_tool.parquet; do
   [ -f "data/processed/${f}" ] && cp "data/processed/${f}" "${STAGE}/agentic_rl/data/processed/"
 done
-for f in gsm8k_test.parquet math500_test.jsonl; do
-  [ -f "data/datasets/${f}" ] && cp "data/datasets/${f}" "${STAGE}/agentic_rl/data/datasets/"
+# 评测集全量打包：原来这里是硬编码白名单，新增题集（如 E1 的 musttool.jsonl）会被静默漏掉。
+for f in data/datasets/*; do
+  [ -f "$f" ] && cp "$f" "${STAGE}/agentic_rl/data/datasets/"
 done
 
 # Colab 侧默认没有 venv，直接把包装进系统 python；这里给个占位说明

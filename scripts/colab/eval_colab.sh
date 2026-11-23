@@ -50,6 +50,9 @@ case "${DATASET}" in
   *) echo "用法: $0 {zeroshot|react|tool|zeroshot_ckpt|react_ckpt} {gsm8k|math} [checkpoint]"; exit 1 ;;
 esac
 
+# DATA_FILE 覆盖：E1 之类自建题集要能走同一套判分（沿用 DATASET 的判分口径）
+FILE=${DATA_FILE:-${FILE}}
+
 cd "${ROOT}"
 mkdir -p "${RES}"
 export HF_HOME=/content/hf PYTHONUNBUFFERED=1 VLLM_WORKER_MULTIPROC_METHOD=spawn
