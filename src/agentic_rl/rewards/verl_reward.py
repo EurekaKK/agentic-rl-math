@@ -106,13 +106,17 @@ def compute_score(
     global _DEBUG_PRINTED
     if not _DEBUG_PRINTED and os.environ.get("AGENTIC_RL_REWARD_DEBUG") == "1":
         _DEBUG_PRINTED = True
-        import sys
-        print(
-            f"[reward-debug] pid={os.getpid()} tool_w={tool_weight} "
-            f"selective_w={selective_weight} "
-            f"raw={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r}",
-            file=sys.stderr, flush=True,
-        )
+        # Ray actor 的 stderr 不会进训练主日志（写到 /tmp/ray/session_*/logs），
+        # 所以这里直接落一个文件，保证能读到 worker 里真实的生效权重。
+        _dbg_path = os.environ.get("AGENTIC_RL_REWARD_DEBUG_FILE", "/tmp/reward_debug.txt")
+        try:
+            with open(_dbg_path, "a", encoding="utf-8") as fh:
+                fh.write(
+                    f"pid={os.getpid()} tool_w={tool_weight} selective_w={selective_weight} "
+                    f"raw={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r}\n"
+                )
+        except OSError:
+            pass
     selective_bonus = 0.0
     if selective_weight > 0:
         # 任务类型从 extra_info 读（数据生成时写入），不从 solution_str 猜——
