@@ -46,6 +46,18 @@ def _task_family(text: str) -> str:
     return "unknown"
 
 
+_DEBUG_PRINTED = False
+
+
+def _env_float(name: str, default: str) -> float:
+    """读环境变量成 float，容忍启动脚本多包的一层引号（\\"0.2\\"）。"""
+    raw = (os.environ.get(name, default) or default).strip().strip("'\"")
+    try:
+        return float(raw)
+    except ValueError:
+        return float(default)
+
+
 def compute_score(
     data_source: str,
     solution_str: str,
@@ -83,21 +95,34 @@ def compute_score(
     cleaned = re.sub(r"<tools>.*?</tools>", "", solution_str, flags=re.DOTALL)
     has_tool_call = "<tool_call>" in cleaned
     # 每次调用时读环境变量，方便 Day 34 消融在启动脚本/单测里动态开关
-    tool_weight = float(os.environ.get("AGENTIC_RL_TOOL_REWARD_WEIGHT", REWARD_TOOL_WEIGHT))
+    tool_weight = _env_float("AGENTIC_RL_TOOL_REWARD_WEIGHT", str(REWARD_TOOL_WEIGHT))
 
     # 选择性调用奖励（2026-11-24）：E1 数据显示 RL 把「少调工具」学过头，
     # 在算术密集任务上反而不调。这里按题目类型给信号：
     #   该调（多步算术）：调了 +w_selective，没调 −w_selective
     #   不该调（一步/简单）：调了 −w_selective/4，没调 0
     # 开关：AGENTIC_RL_SELECTIVE_REWARD_WEIGHT（默认 0.0，主实验不开）
-    selective_weight = float(os.environ.get("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.0"))
+    selective_weight = _env_float("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.0")
+    global _DEBUG_PRINTED
+    if not _DEBUG_PRINTED and os.environ.get("AGENTIC_RL_REWARD_DEBUG") == "1":
+        _DEBUG_PRINTED = True
+        import sys
+        print(
+            f"[reward-debug] pid={os.getpid()} tool_w={tool_weight} "
+            f"selective_w={selective_weight} "
+            f"raw={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r}",
+            file=sys.stderr, flush=True,
+        )
     selective_bonus = 0.0
     if selective_weight > 0:
         # 任务类型从 extra_info 读（数据生成时写入），不从 solution_str 猜——
         # 模型回答里可能提到「mod」或「×」但那是它在描述，不是题目类型。
         # 注意：verl 的 dump 不保存 extra_info，所以 task_family 必须从 solution_str 里提取。
         # 规则：看模型回答里有没有多步算术的**实际计算**（不是题目描述）。
-        fam = _task_family(solution_str)
+        # 类别必须从**题目**判，不能从模型输出判：模型自己写的 python 代码里有 "/" 和 "*"，
+        # 会把 4 位数乘法误判成 big_div（2026-11-25 实测：128 条 dump 里 60 条被误判）。
+        info = extra_info or {}
+        fam = info.get("task_family") or _task_family(str(info.get("question", ""))) or _task_family(solution_str)
         if fam in ("big_div", "long_sum", "mod_pow", "iterate"):
             selective_bonus = selective_weight if has_tool_call else -selective_weight
         elif fam in ("big_mul", "easy"):
