@@ -48,6 +48,20 @@ def _task_family(text: str) -> str:
 
 _DEBUG_PRINTED = False
 
+# 探针（2026-11-25）：设 AGENTIC_RL_REWARD_PROBE=<路径> 时，模块加载即落一行，
+# 用来确认奖励到底在哪个进程、带着哪套环境变量跑。不设就完全不产生副作用。
+_probe_path = os.environ.get("AGENTIC_RL_REWARD_PROBE")
+if _probe_path:
+    try:
+        with open(_probe_path, "a", encoding="utf-8") as _fh:
+            _fh.write(
+                f"import pid={os.getpid()} "
+                f"sel={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r} "
+                f"tool={os.environ.get('AGENTIC_RL_TOOL_REWARD_WEIGHT')!r}\n"
+            )
+    except OSError:
+        pass
+
 
 def _env_float(name: str, default: str) -> float:
     """读环境变量成 float，容忍启动脚本多包的一层引号（\\"0.2\\"）。"""

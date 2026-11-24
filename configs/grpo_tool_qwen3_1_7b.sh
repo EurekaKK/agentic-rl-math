@@ -159,6 +159,8 @@ fi
   actor_rollout_ref.rollout.agent.agent_loop_config_path="${AGENT_LOOP_CONFIG}" \
   custom_reward_function.path="${REPO_ROOT}/src/agentic_rl/rewards/verl_reward.py" \
   custom_reward_function.name=compute_score \
+  ++reward.custom_reward_function.path="${REPO_ROOT}/src/agentic_rl/rewards/verl_reward.py" \
+  ++reward.custom_reward_function.name=compute_score \
   trainer.total_epochs=1 \
   ${DUMP_DIR:+trainer.rollout_data_dir="${DUMP_DIR}"} \
   trainer.total_training_steps="${STEPS}" \
