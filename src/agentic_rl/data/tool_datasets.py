@@ -47,7 +47,23 @@ def build_tool_records(
     tools_kwargs: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """在 CoT 版样本的基础上换成工具版 prompt 和 ``tools_kwargs``。"""
-    return build_records(
+    # 按题面给 task_family：选择性调用奖励（2026-11-24）需要知道这题该不该调工具。
+    # 规则：mod/幂 → mod_pow；递推 → iterate；长串加 → long_sum；除 → big_div；乘 → big_mul。
+    def classify(q: str) -> str:
+        low = q.lower()
+        if "mod " in low and ("^" in low or "pow" in low):
+            return "mod_pow"
+        if "iterate" in low or "recurs" in low or "x_{" in low or "x_0" in low:
+            return "iterate"
+        if " + " in q and q.count("+") >= 5:
+            return "long_sum"
+        if "÷" in q or "/" in q:
+            return "big_div"
+        if "×" in q or "*" in q:
+            return "big_mul"
+        return "unknown"
+
+    records = build_records(
         rows,
         dataset,
         split=split,
@@ -57,6 +73,11 @@ def build_tool_records(
             "tools_kwargs": tools_kwargs or default_tools_kwargs(),
         },
     )
+    # build_records 返回的 extra_info 是全局的，这里按题补上 task_family
+    for rec in records:
+        q = rec["extra_info"].get("question", "")
+        rec["extra_info"]["task_family"] = classify(q)
+    return records
 
 
 def to_tool_parquet(

@@ -137,7 +137,7 @@ def test_selective_reward_rewards_calling_when_needed(monkeypatch):
     """该调（多步算术）且调了 → +w；该调没调 → −w。"""
     from agentic_rl.rewards.verl_reward import compute_score
     monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
-    text = "Compute 1234567 ÷ 23. <observation>python exit_code=0</observation> \\boxed{53677}"
+    text = "Compute 1234567 ÷ 23. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(1234567//23)\"}}</tool_call> <observation>python exit_code=0</observation> \\boxed{53677}"
     r = compute_score(solution_str=text, ground_truth="53677", data_source="gsm8k", extra_info={"task_family": "big_div"})
     assert r["selective_bonus"] == 0.2
     text2 = "Compute 1234567 ÷ 23. \\boxed{53677}"
@@ -149,7 +149,7 @@ def test_selective_reward_penalizes_unnecessary_calls(monkeypatch):
     """不该调（一步算术）却调了 → −w/4。"""
     from agentic_rl.rewards.verl_reward import compute_score
     monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
-    text = "Compute 5 × 7. <observation>python exit_code=0</observation> \\boxed{35}"
+    text = "Compute 5 × 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(5*7)\"}}</tool_call> <observation>python exit_code=0</observation> \\boxed{35}"
     r = compute_score(solution_str=text, ground_truth="35", data_source="gsm8k", extra_info={"task_family": "big_mul"})
     assert r["selective_bonus"] == -0.05
 

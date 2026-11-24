@@ -38,6 +38,8 @@ SAVE_FREQ=${SAVE_FREQ:-25}
 MAX_RESPONSE=${MAX_RESPONSE:-3072}
 # Day 34 消融：工具奖励权重（0.0 = 主实验口径；0.1/0.2 = 塑形组）
 TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
+# 选择性调用奖励（2026-11-24）：该调没调 −w，不该调却调了 −w/4
+SELECTIVE_REWARD_WEIGHT=${SELECTIVE_REWARD_WEIGHT:-0.0}
 OUT_DIR=${OUT_DIR:-/content/checkpoints/${RUN}}
 LOG_DIR=${LOG_DIR:-/content/logs}
 RES_DIR=${RES_DIR:-/content/results}
@@ -87,9 +89,11 @@ elif [ "${VRAM_MIB:-80000}" -lt 60000 ]; then
   PPO_MAX_TOKEN_LEN=${PPO_MAX_TOKEN_LEN:-16384}
   echo "[自适应] 显存 ${VRAM_MIB} MiB (<60GB, 如 A100 40G)：启用 FSDP2 + model_dtype=bf16 + GPU_MEM=${GPU_MEM}"
 else
-  GPU_MEM=${GPU_MEM:-0.35}
-  FSDP_STRATEGY=${FSDP_STRATEGY:-fsdp}
-  ACTOR_MODEL_DTYPE=${ACTOR_MODEL_DTYPE:-fp32}
+  # ≥60GB（G4 95G / A100-80G）：显存充足，FSDP2 + bf16 更省且更快；
+  # 原来默认 fsdp + fp32 会吃掉 ~68GB，导致 vLLM 只剩 26GB 初始化失败（2026-11-24 实测）。
+  GPU_MEM=${GPU_MEM:-0.6}
+  FSDP_STRATEGY=${FSDP_STRATEGY:-fsdp2}
+  ACTOR_MODEL_DTYPE=${ACTOR_MODEL_DTYPE:-bfloat16}
   REF_MODEL_DTYPE=${REF_MODEL_DTYPE:-bfloat16}
   OFFLOAD_POLICY=${OFFLOAD_POLICY:-false}
   REF_OFFLOAD=${REF_OFFLOAD:-false}
@@ -101,7 +105,7 @@ GRAD_CKPT=${GRAD_CKPT:-true}
 echo "== 环境 (${RUN}) =="
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 free -g | head -2 || true
-echo "STEPS=${STEPS} TRAIN_BS=${TRAIN_BS} GPU_MEM=${GPU_MEM} REF_OFFLOAD=${REF_OFFLOAD} SAVE_FREQ=${SAVE_FREQ} TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT}"
+echo "STEPS=${STEPS} TRAIN_BS=${TRAIN_BS} GPU_MEM=${GPU_MEM} REF_OFFLOAD=${REF_OFFLOAD} SAVE_FREQ=${SAVE_FREQ} TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT} SELECTIVE_REWARD_WEIGHT=${SELECTIVE_REWARD_WEIGHT}"
 echo "OUT_DIR=${OUT_DIR} LOG=${LOG}"
 
 # 新开会话续跑：如果本地还没有 checkpoint，而 Drive 里有上次存下的最新 step，先拉回本地供 resume_mode=auto 使用
@@ -139,6 +143,7 @@ else
     PPO_MAX_TOKEN_LEN="'"${PPO_MAX_TOKEN_LEN}"'" \
     OUT_DIR="'"${OUT_DIR}"'" MAX_RESPONSE="'"${MAX_RESPONSE}"'" SAVE_FREQ="'"${SAVE_FREQ}"'" \
     TOOL_REWARD_WEIGHT="'"${TOOL_REWARD_WEIGHT}"'" \
+    SELECTIVE_REWARD_WEIGHT="'"${SELECTIVE_REWARD_WEIGHT}"'" \
     DUMP_DIR="'"${DUMP}"'" MASK_DEBUG="'"${MASK_DEBUG:-0}"'" \
       bash "'"${TRAIN_SCRIPT}"'" > "'"${LOG}"'" 2>&1 < /dev/null
     echo $? > "'"${RC_FILE}"'"

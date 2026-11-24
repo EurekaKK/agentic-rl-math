@@ -27,7 +27,11 @@ def _task_family(text: str) -> str:
     """按题面特征判断算术类型，用于选择性调用奖励。
 
     只认题面本身，不看模型回答——否则模型可以通过「假装在算」来骗奖励。
+    注意：先去掉 XML 标签（<observation>、</observation> 等），
+    否则闭合标签里的 "/" 会被误判成除法（2026-11-24 实测）。
     """
+    import re
+    text = re.sub(r"<[^>]+>", "", text)
     lower = text.lower()
     if "mod " in lower and ("^" in lower or "pow" in lower):
         return "mod_pow"
@@ -64,8 +68,20 @@ def compute_score(
     result = grade(solution_str, ground_truth, dataset)
     # 多个不同答案算歧义：宁可判错，也不给格式分（否则“多写几个答案”能被奖励）
     fmt = 0.0 if result.ambiguous else format_reward(solution_str)
+    # 注意：verl 的 NaiveRewardManager 只传纯文本 solution_str（不含 role:tool 消息），
+    # 所以 extract_tool_outcomes 只认 <observation> 会漏掉「模型写了 <tool_call> 但没执行」的情况。
+    # 这里分开两个信号：
+    #   tool_used     = 真实执行成功（exit_code=0），用于「用对了」的奖励
+    #   has_tool_call = 写了 <tool_call>（不管是否执行），用于「尝试调了」的选择性奖励
     outcomes = extract_tool_outcomes(solution_str)
     tool_used = 1.0 if any(outcomes) else 0.0
+    # 注意：solution_str = prompt_str + response_str，其中 prompt_str 包含工具说明（<tools> 标签），
+    # 而 <tool_call> 可能出现在 prompt 里（工具说明）或 response 里（实际调用）。
+    # 这里用**不在 <tools> 标签内的 <tool_call>** 作为「实际调用」的信号。
+    import re
+    # 去掉 <tools>...</tools> 里的内容（工具说明），只保留模型实际输出
+    cleaned = re.sub(r"<tools>.*?</tools>", "", solution_str, flags=re.DOTALL)
+    has_tool_call = "<tool_call>" in cleaned
     # 每次调用时读环境变量，方便 Day 34 消融在启动脚本/单测里动态开关
     tool_weight = float(os.environ.get("AGENTIC_RL_TOOL_REWARD_WEIGHT", REWARD_TOOL_WEIGHT))
 
@@ -79,11 +95,13 @@ def compute_score(
     if selective_weight > 0:
         # 任务类型从 extra_info 读（数据生成时写入），不从 solution_str 猜——
         # 模型回答里可能提到「mod」或「×」但那是它在描述，不是题目类型。
-        fam = (extra_info or {}).get("task_family", "unknown")
+        # 注意：verl 的 dump 不保存 extra_info，所以 task_family 必须从 solution_str 里提取。
+        # 规则：看模型回答里有没有多步算术的**实际计算**（不是题目描述）。
+        fam = _task_family(solution_str)
         if fam in ("big_div", "long_sum", "mod_pow", "iterate"):
-            selective_bonus = selective_weight if tool_used else -selective_weight
+            selective_bonus = selective_weight if has_tool_call else -selective_weight
         elif fam in ("big_mul", "easy"):
-            selective_bonus = -selective_weight / 4 if tool_used else 0.0
+            selective_bonus = -selective_weight / 4 if has_tool_call else 0.0
 
     return {
         "score": (
@@ -98,5 +116,6 @@ def compute_score(
         "tool_used": tool_used,
         "tool_calls_obs": float(len(outcomes)),
         "tool_successes": float(sum(outcomes)),
+        "has_tool_call": float(has_tool_call),
         "selective_bonus": selective_bonus,
     }
