@@ -23,6 +23,25 @@ from agentic_rl.rewards.answer import grade
 from agentic_rl.rewards.format import format_reward
 
 
+def _task_family(text: str) -> str:
+    """按题面特征判断算术类型，用于选择性调用奖励。
+
+    只认题面本身，不看模型回答——否则模型可以通过「假装在算」来骗奖励。
+    """
+    lower = text.lower()
+    if "mod " in lower and ("^" in lower or "pow" in lower):
+        return "mod_pow"
+    if "iterate" in lower or "recurs" in lower or "x_{" in lower or "x_0" in lower:
+        return "iterate"
+    if " + " in text and text.count("+") >= 5:
+        return "long_sum"
+    if "÷" in text or "/" in text:
+        return "big_div"
+    if "×" in text or "*" in text:
+        return "big_mul"
+    return "unknown"
+
+
 def compute_score(
     data_source: str,
     solution_str: str,
@@ -49,11 +68,29 @@ def compute_score(
     tool_used = 1.0 if any(outcomes) else 0.0
     # 每次调用时读环境变量，方便 Day 34 消融在启动脚本/单测里动态开关
     tool_weight = float(os.environ.get("AGENTIC_RL_TOOL_REWARD_WEIGHT", REWARD_TOOL_WEIGHT))
+
+    # 选择性调用奖励（2026-11-24）：E1 数据显示 RL 把「少调工具」学过头，
+    # 在算术密集任务上反而不调。这里按题目类型给信号：
+    #   该调（多步算术）：调了 +w_selective，没调 −w_selective
+    #   不该调（一步/简单）：调了 −w_selective/4，没调 0
+    # 开关：AGENTIC_RL_SELECTIVE_REWARD_WEIGHT（默认 0.0，主实验不开）
+    selective_weight = float(os.environ.get("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.0"))
+    selective_bonus = 0.0
+    if selective_weight > 0:
+        # 任务类型从 extra_info 读（数据生成时写入），不从 solution_str 猜——
+        # 模型回答里可能提到「mod」或「×」但那是它在描述，不是题目类型。
+        fam = (extra_info or {}).get("task_family", "unknown")
+        if fam in ("big_div", "long_sum", "mod_pow", "iterate"):
+            selective_bonus = selective_weight if tool_used else -selective_weight
+        elif fam in ("big_mul", "easy"):
+            selective_bonus = -selective_weight / 4 if tool_used else 0.0
+
     return {
         "score": (
             REWARD_CORRECT_WEIGHT * float(result.correct)
             + REWARD_FORMAT_WEIGHT * fmt
             + tool_weight * tool_used
+            + selective_bonus
         ),
         "acc": float(result.correct),
         "format": fmt,
@@ -61,4 +98,5 @@ def compute_score(
         "tool_used": tool_used,
         "tool_calls_obs": float(len(outcomes)),
         "tool_successes": float(sum(outcomes)),
+        "selective_bonus": selective_bonus,
     }

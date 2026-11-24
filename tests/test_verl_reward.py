@@ -121,3 +121,43 @@ def test_tool_reward_ablation_adds_bonus_only_on_real_success(monkeypatch):
     res_fake = compute_score("openai/gsm8k", fake_sol, "18")
     assert res_fake["tool_used"] == 0.0
     assert res_fake["score"] == pytest.approx(REWARD_CORRECT_WEIGHT + REWARD_FORMAT_WEIGHT)
+
+
+def test_selective_reward_off_by_default():
+    """选择性奖励默认关闭（主实验口径不变）。"""
+    import os
+    from agentic_rl.rewards.verl_reward import compute_score
+    os.environ.pop("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", None)
+    r = compute_score(solution_str="The answer is \\boxed{5}.", ground_truth="5", data_source="gsm8k")
+    assert "selective_bonus" in r
+    assert r["selective_bonus"] == 0.0
+
+
+def test_selective_reward_rewards_calling_when_needed(monkeypatch):
+    """该调（多步算术）且调了 → +w；该调没调 → −w。"""
+    from agentic_rl.rewards.verl_reward import compute_score
+    monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
+    text = "Compute 1234567 ÷ 23. <observation>python exit_code=0</observation> \\boxed{53677}"
+    r = compute_score(solution_str=text, ground_truth="53677", data_source="gsm8k", extra_info={"task_family": "big_div"})
+    assert r["selective_bonus"] == 0.2
+    text2 = "Compute 1234567 ÷ 23. \\boxed{53677}"
+    r2 = compute_score(solution_str=text2, ground_truth="53677", data_source="gsm8k", extra_info={"task_family": "big_div"})
+    assert r2["selective_bonus"] == -0.2
+
+
+def test_selective_reward_penalizes_unnecessary_calls(monkeypatch):
+    """不该调（一步算术）却调了 → −w/4。"""
+    from agentic_rl.rewards.verl_reward import compute_score
+    monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
+    text = "Compute 5 × 7. <observation>python exit_code=0</observation> \\boxed{35}"
+    r = compute_score(solution_str=text, ground_truth="35", data_source="gsm8k", extra_info={"task_family": "big_mul"})
+    assert r["selective_bonus"] == -0.05
+
+
+def test_task_family_classification():
+    from agentic_rl.rewards.verl_reward import _task_family
+    assert _task_family("Compute 6273 × 6543") == "big_mul"
+    assert _task_family("Compute 1234567 ÷ 23") == "big_div"
+    assert _task_family("Add: 1 + 2 + 3 + 4 + 5 + 6") == "long_sum"
+    assert _task_family("Compute 5^8 mod 123") == "mod_pow"
+    assert _task_family("Let x_0 = 2, x_(k+1) = 3*x_k + 5") == "iterate"
