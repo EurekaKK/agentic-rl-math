@@ -40,6 +40,7 @@ MAX_RESPONSE=${MAX_RESPONSE:-3072}
 TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
 # 选择性调用奖励（2026-11-24）：该调没调 −w，不该调却调了 −w/4
 SELECTIVE_REWARD_WEIGHT=${SELECTIVE_REWARD_WEIGHT:-0.0}
+TRAIN_FILES=${TRAIN_FILES:-}
 OUT_DIR=${OUT_DIR:-/content/checkpoints/${RUN}}
 LOG_DIR=${LOG_DIR:-/content/logs}
 RES_DIR=${RES_DIR:-/content/results}
@@ -144,6 +145,7 @@ else
     OUT_DIR="'"${OUT_DIR}"'" MAX_RESPONSE="'"${MAX_RESPONSE}"'" SAVE_FREQ="'"${SAVE_FREQ}"'" \
     TOOL_REWARD_WEIGHT="'"${TOOL_REWARD_WEIGHT}"'" \
     SELECTIVE_REWARD_WEIGHT="'"${SELECTIVE_REWARD_WEIGHT}"'" \
+    TRAIN_FILES="'"${TRAIN_FILES}"'" \
     DUMP_DIR="'"${DUMP}"'" MASK_DEBUG="'"${MASK_DEBUG:-0}"'" \
       bash "'"${TRAIN_SCRIPT}"'" > "'"${LOG}"'" 2>&1 < /dev/null
     echo $? > "'"${RC_FILE}"'"

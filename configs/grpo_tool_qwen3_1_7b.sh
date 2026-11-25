@@ -33,6 +33,8 @@ ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.35}
 TOOL_CONFIG=${TOOL_CONFIG:-${REPO_ROOT}/configs/tools/python_tool.yaml}
 # 设了 DUMP_DIR 就把每步 rollout 的文本 dump 下来（冒烟用；正式训练别开，几百 MB）
 DUMP_DIR=${DUMP_DIR:-}
+# 训练集可按需覆盖（混 musttool 时指向 mix_train_tool.parquet）
+TRAIN_FILES=${TRAIN_FILES:-}
 # MASK_DEBUG=1 时换成会打印 [mask-debug] 的 agent loop（configs/tools/agent_loop_debug.yaml）
 if [ "${MASK_DEBUG:-0}" = "1" ]; then
   AGENT_LOOP=${AGENT_LOOP:-tool_agent_debug}
@@ -103,7 +105,7 @@ fi
   algorithm.norm_adv_by_std_in_grpo=true \
   algorithm.use_kl_in_reward=false \
   algorithm.kl_ctrl.kl_coef=0.001 \
-  data.train_files="[${DATA_DIR}/gsm8k_train_tool.parquet,${DATA_DIR}/math_train_tool.parquet]" \
+  data.train_files="${TRAIN_FILES:-[${DATA_DIR}/gsm8k_train_tool.parquet,${DATA_DIR}/math_train_tool.parquet]}" \
   data.val_files="[${DATA_DIR}/gsm8k_train_tool.parquet]" \
   data.train_batch_size="${TRAIN_BS}" \
   data.val_batch_size=8 \
