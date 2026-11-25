@@ -118,6 +118,9 @@ DAPO 精读记录（四招 → 本项目映射 → 三条核对清单 → 面试
 - [ ] **E4 4B eval-only（1–1.5 CU）**：Qwen3-4B 上跑纯CoT 与 `cot_first`，看税是否随规模缩小（不训练）。
 - [ ] **E5 零优势组统计（0.3 CU）**：带 `DUMP_DIR` 重跑 10 步冒烟，统计 `acc∈(0,1)` 组占比，解释 RL 为何只有 +2.6。
 - [ ] **E6 「用工具验证」SFT+RL（8 h+）**：**前置依赖 E1**——只有 E1 证明工具在必须用时确有价值才对。
+- [x] **E7 选择性调用奖励 140 步（2026-11-25 完成，G4，6 h）**：先修了一个致命配置 bug——verl 0.9.1 reward-loop 下自定义判分要设 `reward.custom_reward_function.path`，只设顶层 legacy 字段时**我们的 `compute_score` 从未被加载**（import 级探针实证），所有旧训练（含旧 step140）实际用的是 verl 自带 0/1 判分。修好后把 musttool 混进训练集 30%（纯 GSM8K/MATH 只有 12.5% 样本命中奖励家族），140 步评测：**同 prompt base 83.0% → 新 ckpt 98.0%（+15.0）**；cot_first 口径 base 79.0 / 旧 step140 54.5 / 新 ckpt 79.0。结论：**旧 RL 的「弃用工具 + 崩塌」被治好，但选择性没学会**（easy/big_mul 调用率仍 1.00，惩罚 w/4=0.05 太弱）。详见 `notes/day41.md`。
+- [ ] **E8 惩罚拉平的对照（6 h）**：把「不该调却调了」的惩罚从 `−w/4` 提到 `−w`（或家族对称），重跑 140 步，看 easy/big_mul 调用率能不能压下来而不掉 musttool 总分。
+- [ ] **E9 gsm8k 同口径基线**：base + 默认 ReAct prompt 在 gsm8k 全量（1319）上的 acc，用来判断新 ckpt 的 61.9%（cot_first 口径）有没有回退。
 
 学习清单（与实验并行，不占 GPU）：
 - 文献：Search-R1 / ToRA / PoT 的 tool-use 结果，对照本项目「工具净负」的结论是否被支持或反驳

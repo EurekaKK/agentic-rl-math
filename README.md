@@ -159,6 +159,35 @@ bash /content/agentic_rl/scripts/colab/eval_colab.sh tool math  global_step_140
 **最终结论**：工具的价值取决于任务类型；而「选择性调用」被 RL 过度优化后，会把该用工具的地方也关掉。
 这和 §1 的推理任务损耗是同一件事的两面。
 
+## 7.6 选择性奖励：修好了崩塌，没学会选择（2026-11-25）
+
+想直接奖励「该调就调、不该调就别调」：按题目家族给 ±w（该调没调 −w，不该调却调了 −w/4）。
+跑到一半发现**奖励从来没生效过**——verl 0.9.1 是 reward-loop 架构，自定义判分要设
+`reward.custom_reward_function.path`，而仓库里只设了 legacy 的顶层 `custom_reward_function.path`
+（解析后是 `path: None` → 回落到 verl 自带 gsm8k 判分，只有 0/1）。
+加 import 级探针后确认 `verl_reward.py` 一次都没被加载。**因此 Day 33 那批 RL（旧 step140）训练时用的也是纯 0/1 奖励**，
+Day 34 的 tool-reward 消融两组奖励其实相同，那张表作废。
+
+修好后把 musttool 混进训练集（30%，纯 GSM8K/MATH 只有 12.5% 样本命中奖励家族，没有梯度），
+G4 跑 140 步，`critic/score/mean` 0.661 → 0.833（第 80 步后走平）。评测（musttool 200 题）：
+
+| 配置（同 prompt） | acc | 调用率 |
+|---|---|---|
+| base + 默认 ReAct prompt | 83.0% | 1.00 |
+| **新 ckpt（选择性奖励 140 步）** | **98.0%** | 1.00 |
+
+| 配置（cot_first prompt） | acc | 调用率 |
+|---|---|---|
+| base | 79.0% | 0.77 |
+| 旧 step140（纯准确率 RL） | 54.5% | 0.02 |
+| 新 ckpt | 79.0% | 0.61 |
+
+- **崩塌修好了**：旧 RL 的 54.5% / 0.02 次调用 → 新 ckpt 98.0%（同 prompt 口径 base 83.0%）。
+- **但选择性没学会**：`easy`、`big_mul` 的调用率仍是 1.00。惩罚只有 `w/4 = 0.05`，
+  相对「答对 +1.0」「该调 +0.2」可以忽略，模型的最优解就是无脑全调。
+- **prompt 仍是比 RL 更大的杠杆**：同一 ckpt，默认 prompt 98.0% vs cot_first 79.0%，差 19 点。
+  训练和评测的 prompt 必须一致，否则测的是错配。
+
 ## 8. Limitations
 
 - **只有 1.7B**，且没有做冷启动 SFT。ReTool 那类工作先合成"思考+代码"轨迹做 SFT 再上 RL，本仓库跳过了这一步——这正是它没跑赢纯 CoT 的最可能原因。

@@ -347,10 +347,47 @@
     <li><b>4B eval-only</b>（1–1.5 CU）：检验税是否随规模缩小。</li>
     <li><b>零优势组统计</b>（0.3 CU）：解释「为什么只有 +2.6」。</li>
     <li><b>「用工具验证」的 SFT+RL</b>（8 h+）：前置依赖第 1 条。</li>
+    <li><b>惩罚拉平的对照</b>（6 h）：把「不该调却调了」从 <code>−w/4</code> 提到 <code>−w</code>，看 easy/big_mul 的调用率能不能压下来。</li>
+    <li><b>gsm8k 同口径基线</b>（0.2 CU）：判断新 ckpt 在 gsm8k 上有没有回退。</li>
   </ol>
 </div>
 
-<h2><span class="num">08</span>如果只允许说三句</h2>
+<h2><span class="num">08</span>选择性奖励：修好了崩塌，没学会选择（2026-11-25）</h2>
+<p class="lead">目标：直接奖励「该调就调、不该调就别调」。结果：把旧 RL 的崩塌治好了，但模型学成了「无脑全调」。</p>
+
+<h3>必用工具集（200 题）· 同 prompt 对比</h3>
+<div class="bars">
+  <div class="row"><div class="lab">base（默认 ReAct prompt）</div><div class="track"><div class="fill dim" style="width:83%"></div></div><div class="val">83.0%</div></div>
+  <div class="row"><div class="lab">选择性奖励 140 步</div><div class="track"><div class="fill good" style="width:98%"></div></div><div class="val">98.0%</div></div>
+</div>
+
+<h3>同一批题 · cot_first prompt（换了 prompt 就换了个故事）</h3>
+<div class="bars">
+  <div class="row"><div class="lab">base</div><div class="track"><div class="fill dim" style="width:79%"></div></div><div class="val">79.0%</div></div>
+  <div class="row"><div class="lab">旧 step140（纯准确率 RL）</div><div class="track"><div class="fill warn" style="width:54.5%"></div></div><div class="val">54.5%</div></div>
+  <div class="row"><div class="lab">选择性奖励 140 步</div><div class="track"><div class="fill" style="width:79%"></div></div><div class="val">79.0%</div></div>
+</div>
+
+<div class="warnbox">
+  <strong>埋在下面的坑（差点让整轮实验白跑）：</strong>
+  verl 0.9.1 是 reward-loop 架构，自定义判分要设 <code>reward.custom_reward_function.path</code>；
+  仓库里只设了 legacy 的顶层字段，解析后 <code>path: None</code> → 回落到 verl 自带 0/1 判分。
+  加 import 级探针后确认 <code>verl_reward.py</code> <span class="k">一次都没被加载</span>。
+  也就是说<b>此前所有训练（含旧 step140）用的都是纯准确率奖励</b>，格式分和工具奖励从未进过梯度。
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">三个读数</h3>
+  <ul style="margin-bottom:0">
+    <li><b>崩塌修好了</b>：旧 RL 把工具关掉（调用 0.02、54.5%），新 ckpt 回到 98.0%（同 prompt 口径 base 83.0%）。</li>
+    <li><b>选择性没学会</b>：<code>easy</code>、<code>big_mul</code> 的调用率仍是 1.00。惩罚只有 <code>w/4 = 0.05</code>，
+      相对「答对 +1.0」「该调 +0.2」可忽略，最优解就是全调。</li>
+    <li><b>prompt 还是比 RL 大的杠杆</b>：同一 ckpt，默认 prompt 98.0% vs cot_first 79.0%，差 19 点。
+      训练和评测的 prompt 必须一致，否则测的是错配。</li>
+  </ul>
+</div>
+
+<h2><span class="num">09</span>如果只允许说三句</h2>
 <div class="card">
   <div class="quote">我在单卡上把 Qwen3-1.7B 的 ReAct 工具调用从 46.0% 修到 78.6%，但用干预实验证明了 67.2% 那一步的收益是在补自己造成的坑 —— 工具接口本身净亏 11–14 点。</div>
   <div class="quote">我把这笔亏空拆成了两个独立来源：工具 schema 在场 −4.4、提示词提到工具 −5.2（可加模型预测 −4.4），两者近似叠加；GSM8K 能用措辞吸收，长链不行。</div>
@@ -358,8 +395,8 @@
 </div>
 
 <footer>
-  数据来源：<code>results/</code>（day36_s1 · day35_s15 · day34_s16 · day35_s17 · day36_s18 · day37_s3rl）·
-  分析过程：<code>notes/day34.md</code> §1–§18 · 项目主页：<code>README.md</code>
+  数据来源：<code>results/</code>（day36_s1 · day35_s15 · day34_s16 · day35_s17 · day36_s18 · day37_s3rl · day41_sel140）·
+  分析过程：<code>notes/day34.md</code> §1–§18、<code>notes/day41.md</code> · 项目主页：<code>README.md</code>
 </footer>
 
 </div>
