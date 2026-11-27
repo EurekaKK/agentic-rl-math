@@ -26,6 +26,8 @@ LR=${LR:-1e-6}
 KL_COEF=${KL_COEF:-0.01}
 TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
 SELECTIVE_REWARD_WEIGHT=${SELECTIVE_REWARD_WEIGHT:-0.0}
+# E8（2026-11-26）：不该调却调了的惩罚比例。0.25 = 旧口径（w/4），1.0 = 对称惩罚。
+SELECTIVE_PENALTY_RATIO=${SELECTIVE_PENALTY_RATIO:-0.25}
 REWARD_DEBUG=${REWARD_DEBUG:-0}
 TEMPERATURE=${TEMPERATURE:-0.7}
 TOP_P=${TOP_P:-0.8}
@@ -63,6 +65,7 @@ PPO_MAX_TOKEN_LEN=${PPO_MAX_TOKEN_LEN:-16384}
 export PYTHONPATH="${PYTHONPATH:+${PYTHONPATH}:}${REPO_ROOT}/src"
 export AGENTIC_RL_TOOL_REWARD_WEIGHT="${TOOL_REWARD_WEIGHT}"
 export AGENTIC_RL_SELECTIVE_REWARD_WEIGHT="${SELECTIVE_REWARD_WEIGHT}"
+export AGENTIC_RL_SELECTIVE_PENALTY_RATIO="${SELECTIVE_PENALTY_RATIO}"
 export AGENTIC_RL_REWARD_DEBUG="${REWARD_DEBUG}"
 export TOKENIZERS_PARALLELISM=true
 # 有些 VM 上 torch 2.11 的 libuv TCPStore 会在 rendezvous 阶段挂死（2026-11-15 在 2×5090
@@ -99,6 +102,7 @@ fi
   '++ray_kwargs.ray_init.runtime_env.env_vars.TORCHELASTIC_USE_AGENT_STORE="False"' \
   "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_TOOL_REWARD_WEIGHT=\"${TOOL_REWARD_WEIGHT}\"" \
   "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_SELECTIVE_REWARD_WEIGHT=\"${SELECTIVE_REWARD_WEIGHT}\"" \
+  "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_SELECTIVE_PENALTY_RATIO=\"${SELECTIVE_PENALTY_RATIO}\"" \
   "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_REWARD_DEBUG=\"${REWARD_DEBUG}\"" \
   ++ray_kwargs.ray_init.object_store_memory=2000000000 \
   algorithm.adv_estimator=grpo \

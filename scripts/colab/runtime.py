@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Colab runtime 的运维小工具（Day 42）：建卡、传文件、拉结果。
+
+为什么不用 MCP 的 `create_runtime` / `execute_code`：
+
+- `create_runtime` 失败时只回一句 `Precondition check failed.`。真实原因（`NO_RUNTIMES`
+  这类）藏在 Operation 里，而 Operation 在 **v1**、`v1beta` 下查是 HTML 404。
+- `execute_code` 单次约 170s 就会被网络掐断，大文件也不该走 tool call 塞进上下文。
+
+凭据从 `~/.pi/agent/mcp.json` 里 `colab` 的 oauth 段读，仓库里不留任何密钥。
+
+    python3 scripts/colab/runtime.py list
+    python3 scripts/colab/runtime.py create A100/STANDARD
+    python3 scripts/colab/runtime.py delete <runtime>
+    python3 scripts/colab/runtime.py upload <runtime> <本地文件> <远端路径>
+    python3 scripts/colab/runtime.py download <runtime> <远端路径> <本地文件>
+    python3 scripts/colab/runtime.py run <runtime> '<shell 命令>'   # 一次性前台执行
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+API = "https://colaboratory.googleapis.com"
+MCP_CONFIG = Path.home() / ".pi" / "agent" / "mcp.json"
+AUTH_FILE = Path.home() / ".pi" / "agent" / "mcp-auth.json"
+SERVER_NAME = "colab"
+SERVER_URL = "https://colaboratory.googleapis.com/mcp"
+# mcp-auth.json 的键是 `mcp__<server>|<url>`（pi 的 mcpNamespace 命名），不是服务器名本身。
+STORE_KEY = f"mcp__{SERVER_NAME}|{SERVER_URL}"
+
+# 实测：eligible=true 不等于「现在有机器」。2026-11-26 只有 A100/STANDARD 与 T4 两种能落地。
+DEFAULT_SPEC = {"variant": "VARIANT_GPU", "accelerator": "A100", "shape": "SHAPE_STANDARD"}
+
+
+def parse_spec(value: str) -> dict:
+    """``A100/STANDARD`` → runtimeSpec；``CPU/STANDARD`` 也能用（accelerator 变 NONE）。"""
+    accel, _, shape = value.partition("/")
+    accel = accel.strip().upper() or DEFAULT_SPEC["accelerator"]
+    shape = (shape.strip().upper() or "STANDARD")
+    if not shape.startswith("SHAPE_"):
+        shape = "SHAPE_" + shape
+    if accel in {"CPU", "NONE"}:
+        return {"variant": "VARIANT_CPU", "accelerator": "NONE", "shape": shape}
+    return {"variant": "VARIANT_GPU", "accelerator": accel, "shape": shape}
+
+
+def describe_operation(op: dict) -> str:
+    """把 Operation 压成一行可读结论。失败原因在 details[].reason 里。"""
+    if not op.get("done"):
+        return "运行中"
+    error = op.get("error")
+    if not error:
+        runtime = (op.get("response") or {}).get("name", "?")
+        return f"成功 {runtime}"
+    reason = "?"
+    for detail in error.get("details") or []:
+        if isinstance(detail, dict) and detail.get("reason"):
+            reason = detail["reason"]
+            break
+    message = (error.get("message") or "")[:160]
+    hint = {
+        "NO_RUNTIMES": "该加速器分配池当前没机器 → 过几分钟重试，或换规格",
+        "RUNTIME_LIMIT": "活跃 runtime 太多 → 先删掉不用的",
+        "QUOTA_EXCEEDED": "计算单元用光 → 等下个月刷新或换账号",
+    }.get(reason, "")
+    return f"失败 reason={reason} {message}" + (f"  ({hint})" if hint else "")
+
+
+def _oauth_client() -> tuple[str, str]:
+    config = json.loads(MCP_CONFIG.read_text())
+    entry = config["mcpServers"][SERVER_NAME]
+    oauth = entry["oauth"]
+    client_id = oauth["clientId"]
+    client_secret = oauth.get("clientSecret", "")
+    if not client_secret:
+        raise SystemExit(f"{MCP_CONFIG} 里 {SERVER_NAME} 没有 clientSecret")
+    return client_id, client_secret
+
+
+def access_token() -> str:
+    states = json.loads(AUTH_FILE.read_text())
+    state = states.get(STORE_KEY)
+    if not state:
+        raise SystemExit(f"{AUTH_FILE} 里没有 {SERVER_NAME} 的登录状态，先跑 `pi mcp login colab`")
+    refresh = state.get("tokens", {}).get("refresh_token")
+    if not refresh:
+        raise SystemExit("没有 refresh_token，需要重新登录")
+    client_id, client_secret = _oauth_client()
+    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    request = urllib.request.Request(
+        "https://oauth2.googleapis.com/token",
+        data=urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": refresh}).encode(),
+        headers={
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    return json.load(urllib.request.urlopen(request))["access_token"]
+
+
+def _request(method: str, path: str, token: str, body: dict | None = None, version: str = "v1beta"):
+    request = urllib.request.Request(
+        f"{API}/{version}/{path}",
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method=method,
+    )
+    try:
+        return json.load(urllib.request.urlopen(request))
+    except urllib.error.HTTPError as exc:  # 保留 body，否则只能看到 404
+        return {"_http": exc.code, "_body": exc.read().decode()[:400]}
+
+
+def list_runtimes(token: str) -> list[dict]:
+    return _request("GET", "runtimes", token).get("runtimes", [])
+
+
+def create_runtime(spec: dict, token: str, *, timeout: float = 180, poll: float = 4) -> str:
+    runtime_id = "rt-" + uuid.uuid4().hex[:10]
+    query = urllib.parse.urlencode({"runtimeId": runtime_id, "requestId": str(uuid.uuid4())})
+    started = time.time()
+    operation = _request("POST", f"runtimes?{query}", token, {"runtimeSpec": spec})
+    if "name" not in operation:
+        return f"提交就失败：{json.dumps(operation, ensure_ascii=False)[:200]}"
+    while time.time() - started < timeout:
+        time.sleep(poll)
+        status = _request("GET", operation["name"], token, version="v1")
+        if status.get("done"):
+            return describe_operation(status)
+    return f"超过 {timeout:.0f}s 还没落地（operation {operation['name']}）"
+
+
+def _proxy(runtime: str, token: str) -> tuple[str, str]:
+    info = _request("GET", runtime, token)["connectionInfo"]
+    return info["url"].rstrip("/"), info["token"]
+
+
+def upload(runtime: str, local: str, remote: str, token: str) -> None:
+    url, proxy_token = _proxy(runtime, token)
+    data = base64.b64encode(Path(local).read_bytes()).decode()
+    body = json.dumps({"type": "file", "format": "base64", "content": data}).encode()
+    request = urllib.request.Request(
+        f"{url}/api/contents/{remote}",
+        data=body,
+        headers={"X-Colab-Runtime-Proxy-Token": proxy_token, "Content-Type": "application/json"},
+        method="PUT",
+    )
+    with urllib.request.urlopen(request) as response:
+        print(f"upload {response.status} → {remote} ({len(data) * 3 // 4 // 1024} KiB)")
+
+
+def download(runtime: str, remote: str, local: str, token: str) -> None:
+    url, proxy_token = _proxy(runtime, token)
+    request = urllib.request.Request(
+        f"{url}/files/{remote}", headers={"X-Colab-Runtime-Proxy-Token": proxy_token}
+    )
+    Path(local).parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(request) as response:
+        Path(local).write_bytes(response.read())
+    print(f"download → {local} ({Path(local).stat().st_size} bytes)")
+
+
+def run(runtime: str, command: str, token: str) -> None:
+    """在 runtime 的默认内核里跑一段 shell，打印 stdout/stderr。"""
+    body = json.dumps(
+        {
+            "method": "tools/call",
+            "jsonrpc": "2.0",
+            "id": 1,
+            "params": {
+                "name": "execute_code",
+                "arguments": {
+                    "runtime": runtime,
+                    "code": f"import subprocess\n_r = subprocess.run(['bash','-lc',{command!r}],\n"
+                    "                      capture_output=True, text=True,\n"
+                    "                      errors='replace', timeout=300)\n"
+                    "print(_r.stdout)\n"
+                    "print(_r.stderr, file=__import__('sys').stderr)\n",
+                },
+            },
+        }
+    ).encode()
+    # MCP 的 execute_code 会偶发 `RemoteDisconnected`（实测装环境的高负载期间尤其容易），
+    # 而这条路径在轮询里被高频调用，所以必须自带重试，否则长流程会被一次抖动打断。
+    last: Exception | None = None
+    for attempt in range(1, 5):
+        request = urllib.request.Request(
+            SERVER_URL,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+        )
+        try:
+            payload = _mcp_json(urllib.request.urlopen(request, timeout=180).read().decode())
+            result = payload.get("result", {}).get("structuredContent") or payload
+            # stdout 和 stderr 都要打：远端 python 报错时只有 stderr 有内容，
+            # 只打 stdout 会让失败看起来像「什么都没干」（2026-11-27 踩过）。
+            print(result.get("stdout") or "")
+            if result.get("stderr"):
+                print(result["stderr"], file=sys.stderr)
+            if result.get("executionError"):
+                print(json.dumps(result["executionError"], ensure_ascii=False)[-600:], file=sys.stderr)
+            if not result.get("stdout") and not result.get("stderr"):
+                print(json.dumps(result, ensure_ascii=False)[:800])
+            return
+        except Exception as exc:  # noqa: BLE001 - 网络/连接抖动都该重试
+            last = exc
+            if attempt < 4:
+                time.sleep(3 * attempt)
+    raise SystemExit(f"execute_code 连续 4 次失败：{last}")
+
+
+def _mcp_json(raw: str) -> dict:
+    """MCP 有时回普通 JSON，有时回 SSE（`data: {...}` 多行）。两种都要能解。"""
+    raw = raw.strip()
+    if raw.startswith("{"):
+        return json.loads(raw)
+    for line in reversed(raw.splitlines()):
+        if line.startswith("data:"):
+            return json.loads(line[5:].strip())
+    raise SystemExit(f"看不懂的 MCP 响应：{raw[:200]}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    command = argv[1]
+    token = access_token()
+    if command == "list":
+        for runtime in list_runtimes(token):
+            spec = runtime["runtimeSpec"]
+            print(
+                f"{runtime['name']:32s} {spec['accelerator']}/{spec['shape']}"
+                f"  exp {runtime['connectionInfo'].get('expireTime', '')}"
+            )
+        return 0
+    if command == "create":
+        print(create_runtime(parse_spec(argv[2] if len(argv) > 2 else "A100/STANDARD"), token))
+        return 0
+    if command == "delete":
+        print(_request("DELETE", argv[2], token))
+        return 0
+    if command == "upload":
+        upload(argv[2], argv[3], argv[4], token)
+        return 0
+    if command == "download":
+        download(argv[2], argv[3], argv[4], token)
+        return 0
+    if command == "run":
+        run(argv[2], argv[3], token)
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

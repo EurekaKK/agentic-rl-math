@@ -46,3 +46,28 @@
    - **Cell 4**：跑 2 步冒烟（`RUN=grpo_tool_smoke MASK_DEBUG=1`），用 `inspect_tool_rollout.py` 验证工具调用与 `mask=0`。
    - **Cell 5**：跑 120 步正式训练（建议开启 `代码执行程序 → 后台执行会话`，跑完会自动合并 HF 权重到 Drive）。
    - **Cell 7**：切换到 **L4 GPU** 运行时，执行 `eval_colab.sh` 跑完 Baseline 1 与带工具 GRPO 的全量评测。
+
+## 2026-11-27 更新：API 开卡三件套
+
+Colab 的 MCP / REST 接口能直接开卡，不用碰浏览器。三个工具：
+
+| 文件 | 用途 |
+|---|---|
+| `runtime.py` | `list` / `create <ACCEL/SHAPE>` / `upload` / `download` / `run '<shell>'` / `delete`。`create` 会打印真实失败原因（`NO_RUNTIMES` 等），并把 Operation 结论翻译成人话。`run` 自带 4 次重试 |
+| `fetch_drive.py` | 从 Drive 按 file id 拉文件。**Colab 的 IP 列 Drive 目录会被 404 限流**，所以要么用 `--manifest`（本地 `--build-manifest` 生成 `{文件名: id}`），要么在本地机器上直接列目录 |
+| `run_day42.sh` | 全流程：找卡 → 传包 → 装环境 → 拉权重 → 跑评测格 → 每格跑完立即拉回本地。断点续跑，`CKPT_ONLY=1` 只准备到权重 |
+
+### 关键事实（2026-11-27 实测）
+
+- **`SHAPE_HIGHMEM` 不是「好卡」，只是更大显存**。A100 的 `SHAPE_STANDARD` 已经是
+  **40 GB 显存 + 83.5 GiB 系统内存 + 12 核**，比 T4 HIGHMEM（15 GB / 51 GiB / 8 核）强得多，
+  1.7B 的 GRPO 完全够（Day 31 在 24 GB 的 L4 上就带得动 `TRAIN_BS=32`）。
+- `list_runtime_specs` 全绿（`eligible: true`）**不代表现在有机器**。可用性随时段变化：
+  同一个账号先后拿到过 A100/STANDARD、T4/STANDARD、T4/HIGHMEM，也遇到过全规格 `NO_RUNTIMES`。
+- **runtime 会被回收**（实测 T4 约 1 小时就 `Requested entity was not found`），
+  所以结果要**每格跑完立即拉回**，训练要定期把合并后的 HF 权重拉走。
+- `drive.mount()` 在 API 创建的 runtime 上**原理不通**（需要浏览器前端驱动的 kernel），
+  `drive._mount(ephemeral=False)` 也失败，`/content/.config/credentials.db` 不存在 → 没有 ADC。
+- 单次 `execute_code` 大约 **170 s** 就被网络掐断（不是服务端 600 s 的限制先到），
+  长任务一律 `setsid nohup` 起后台 + 事后 download 日志。
+- **开卡失败要换新 `requestId`**：复用同一个 UUID 会命中幂等缓存，立刻返回同一个失败结果。

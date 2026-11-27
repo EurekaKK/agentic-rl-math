@@ -26,7 +26,7 @@ for item in $(ls -A); do
   cp -R "${item}" "${STAGE}/agentic_rl/"
 done
 
-for f in gsm8k_train.parquet math_train.parquet gsm8k_train_tool.parquet math_train_tool.parquet; do
+for f in gsm8k_train.parquet math_train.parquet gsm8k_train_tool.parquet math_train_tool.parquet gsm8k_test.parquet; do
   [ -f "data/processed/${f}" ] && cp "data/processed/${f}" "${STAGE}/agentic_rl/data/processed/"
 done
 # 评测集全量打包：原来这里是硬编码白名单，新增题集（如 E1 的 musttool.jsonl）会被静默漏掉。

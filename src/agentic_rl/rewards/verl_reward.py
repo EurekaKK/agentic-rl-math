@@ -114,9 +114,13 @@ def compute_score(
     # 选择性调用奖励（2026-11-24）：E1 数据显示 RL 把「少调工具」学过头，
     # 在算术密集任务上反而不调。这里按题目类型给信号：
     #   该调（多步算术）：调了 +w_selective，没调 −w_selective
-    #   不该调（一步/简单）：调了 −w_selective/4，没调 0
+    #   不该调（一步/简单）：调了 −w_selective×ratio，没调 0
     # 开关：AGENTIC_RL_SELECTIVE_REWARD_WEIGHT（默认 0.0，主实验不开）
+    # E8（2026-11-26）：ratio 默认 0.25（= 原来的 w/4）。Day 41 实测「−0.05 相对
+    # +1.0 可忽略，easy/big_mul 调用率仍 1.00」，把 AGENTIC_RL_SELECTIVE_PENALTY_RATIO
+    # 设为 1.0 即对称惩罚（不该调扣满 w），用来看过度调用能不能被压下去。
     selective_weight = _env_float("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.0")
+    penalty_ratio = _env_float("AGENTIC_RL_SELECTIVE_PENALTY_RATIO", "0.25")
     global _DEBUG_PRINTED
     if not _DEBUG_PRINTED and os.environ.get("AGENTIC_RL_REWARD_DEBUG") == "1":
         _DEBUG_PRINTED = True
@@ -127,6 +131,7 @@ def compute_score(
             with open(_dbg_path, "a", encoding="utf-8") as fh:
                 fh.write(
                     f"pid={os.getpid()} tool_w={tool_weight} selective_w={selective_weight} "
+                f"penalty_ratio={penalty_ratio} "
                     f"raw={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r}\n"
                 )
         except OSError:
@@ -144,7 +149,7 @@ def compute_score(
         if fam in ("big_div", "long_sum", "mod_pow", "iterate"):
             selective_bonus = selective_weight if has_tool_call else -selective_weight
         elif fam in ("big_mul", "easy"):
-            selective_bonus = -selective_weight / 4 if has_tool_call else 0.0
+            selective_bonus = -selective_weight * penalty_ratio if has_tool_call else 0.0
 
     return {
         "score": (
