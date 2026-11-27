@@ -242,7 +242,9 @@ def test_prompt_variants_exist_and_differ():
     sys.path.insert(0, str(REPO_ROOT / "src"))
     from agentic_rl.prompts import TOOL_PROMPT_VARIANTS
 
-    assert {"default", "plan_first", "selective", "cot_first", "plain"} <= set(TOOL_PROMPT_VARIANTS)
+    assert {"default", "plan_first", "selective", "cot_first", "plain", "family_hint"} <= set(
+        TOOL_PROMPT_VARIANTS
+    )
     base = TOOL_PROMPT_VARIANTS["default"]
     plan = TOOL_PROMPT_VARIANTS["plan_first"]
     selective = TOOL_PROMPT_VARIANTS["selective"]
@@ -253,6 +255,11 @@ def test_prompt_variants_exist_and_differ():
     cot_first = TOOL_PROMPT_VARIANTS["cot_first"]
     assert "continuous" in cot_first.lower(), "cot_first 必须要求连续推理"
     assert "do not\nrestart" in cot_first.lower() or "do not" in cot_first.lower()
+    # E8-P1：family_hint 必须在 default 之上，且同时给出「该调 / 不该调」两侧依据
+    family_hint = TOOL_PROMPT_VARIANTS["family_hint"]
+    assert family_hint.startswith(base) and len(family_hint) > len(base)
+    assert "does not need the tool" in family_hint.lower()
+    assert "do not default to calling the tool" in family_hint.lower()
 
 
 def test_eval_cli_and_colab_script_expose_prompt_variant():
@@ -301,3 +308,37 @@ def test_run_enhance_covers_e1_e2_e3():
         assert token in script, token
     assert "has_drive" in script and "跳过 E1-C" in script
     assert "TAG=_musttool" in script and "TAG=_e3" in script and "TAG=_rep1" in script
+
+
+def test_runtime_tool_parses_specs_and_operations():
+    """scripts/colab/runtime.py 的纯函数：规格解析与 Operation 结论（不联网）。"""
+    import importlib.util
+
+    spec_path = REPO_ROOT / "scripts" / "colab" / "runtime.py"
+    spec = importlib.util.spec_from_file_location("colab_runtime", spec_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod.parse_spec("A100/STANDARD") == {
+        "variant": "VARIANT_GPU",
+        "accelerator": "A100",
+        "shape": "SHAPE_STANDARD",
+    }
+    assert mod.parse_spec("t4/highmem")["shape"] == "SHAPE_HIGHMEM"
+    assert mod.parse_spec("CPU")["variant"] == "VARIANT_CPU"
+    assert mod.parse_spec("")["accelerator"] == "A100"
+
+    # NO_RUNTIMES：这才是「开不到卡」的真话，MCP 只会回 Precondition check failed
+    assert "NO_RUNTIMES" in mod.describe_operation(
+        {
+            "done": True,
+            "error": {
+                "code": 9,
+                "message": "assignWithRetry: context deadline exceeded",
+                "details": [{"reason": "NO_RUNTIMES"}],
+            },
+        }
+    )
+    ok = mod.describe_operation({"done": True, "response": {"name": "runtimes/x"}})
+    assert ok.startswith("成功") and "runtimes/x" in ok
+    assert mod.describe_operation({"done": False}) == "运行中"

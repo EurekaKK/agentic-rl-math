@@ -116,28 +116,42 @@ GSM8K 的链条短，提示词能救回来；MATH 的长推导一旦被"随时�
 2. **最初用题内 DiD 判断"MATH 上工具是正资产（+7~9 点）"**：干预实验一做就翻了（实际 −13.8）。观测数据压不住选择偏差。
 3. **"多调工具"不是病灶**：`plan_first` 把调用抬到 0.95 反而涨分；真正的病灶是"不先建模就抢跑写代码"。
 4. **评测口径不一致**：1024 与 3072 混用导致 MATH 全线低估 6–8.6 点，已在其后所有实验里固定 2048。
+5. **把 1024 口径的 46.0% 直接和 2048 口径的 ckpt 数字相减**：直到 2026-11-27 才补齐同口径重测（§7.7），真实增益是 **+17.0 / +8.4**。
+6. **算调用率时字段名写错**：`num_tool_calls` 写成了 `tool_calls`，`get()` 默默返回 0，误得出「fp16 会让工具调用失效」的错误结论。
 
 ## 7. 复现
 
 ```bash
 # 单测（本地，纯 CPU）
-python -m pytest tests -q          # 191 passed / 1 skipped
+python -m pytest tests -q          # 212 passed / 1 skipped
 
 # 打包上云（代码 + 数据，不含模型）
 bash scripts/colab/make_bundle.sh
 
-# Colab：开卡 → 上传解包 → 装环境
-COLAB_CLI_ASSIGN_RETRIES=0 colab new -s train --gpu L4
-colab upload -s train results/colab/agentic_rl.tgz /content/agentic_rl.tgz
-colab ssh -s train -- "tar -xzf /content/agentic_rl.tgz -C /content && bash /content/agentic_rl/scripts/colab/setup_colab.sh" </dev/null
+# 开卡 + 装环境 + 拉权重 + 跑评测格（断点续跑，每格跑完立即拉回本地）
+bash scripts/colab/run_day42.sh
+
+# 只看卡的状态 / 手开一张（会打印真实失败原因 NO_RUNTIMES 等）
+python3 scripts/colab/runtime.py list
+python3 scripts/colab/runtime.py create A100/STANDARD   # 或 T4/HIGHMEM
 
 # 训练（140 步，带工具）
 STEPS=140 TRAIN_BS=32 SAVE_FREQ=25 bash /content/agentic_rl/scripts/colab/train_colab.sh
 
-# 评测（全量，4 轮）
-bash /content/agentic_rl/scripts/colab/eval_colab.sh tool gsm8k global_step_140
-bash /content/agentic_rl/scripts/colab/eval_colab.sh tool math  global_step_140
+# E8：对称惩罚（不该调却调了扣满 w，而不是 w/4）
+STEPS=140 TRAIN_BS=32 SAVE_FREQ=20 SELECTIVE_REWARD_WEIGHT=0.2 SELECTIVE_PENALTY_RATIO=1.0 \
+  TRAIN_FILES=/content/agentic_rl/data/processed/mix_train_tool.parquet \
+  RUN=grpo_tool_e8 bash /content/agentic_rl/scripts/colab/train_colab.sh
+
+# 评测（全量，4 轮，tok2048）
+MAX_TOKENS=2048 bash /content/agentic_rl/scripts/colab/eval_colab.sh tool gsm8k global_step_140
+MAX_TOKENS=2048 bash /content/agentic_rl/scripts/colab/eval_colab.sh tool math  global_step_140
 ```
+
+评测集不在仓库里：`data/processed/*.parquet` 与 `data/datasets/*.jsonl`（`gsm8k_test` / `math500_test` /
+`musttool`）由 `make_bundle.sh` 一起打包，或按 `scripts/cloud/setup.sh` 里的 URL 现下。
+Colab 上读 Drive 需要把目标目录设为「知道链接的任何人」，然后用
+`scripts/colab/fetch_drive.py --manifest`（Colab 的 IP 列目录会被 Drive 404 限流，必须按 file id 下）。
 
 诊断实验的脚本：`run_s1.sh`（无工具干预）、`run_s15.sh`（prompt 变体）、`run_s16.sh`（长 CoT 形态）、
 `run_s17.sh`（schema 隔离）、`run_s18.sh`（2×2 补齐）。结论与分析全部在 `notes/day34.md`。
@@ -188,6 +202,35 @@ G4 跑 140 步，`critic/score/mean` 0.661 → 0.833（第 80 步后走平）。
 - **prompt 仍是比 RL 更大的杠杆**：同一 ckpt，默认 prompt 98.0% vs cot_first 79.0%，差 19 点。
   训练和评测的 prompt 必须一致，否则测的是错配。
 
+## 7.7 同口径重测 + 方差底：先把钥匙校准再谈结论（2026-11-27）
+
+之前所有「主方法 vs baseline 1」的对比都是**跨口径**的：baseline 1（46.0% / 38.8%）跑在
+`max_tokens=1024` + `max_model_len=4096`，而选择性奖励那批 ckpt 跑在 2048 + 8192。
+这批把两边拉到同一口径（**A100/bf16、tok2048、ctx8192、默认 ReAct prompt**）：
+
+| 数据集 | base | 带工具 GRPO（sel140mix） | Δ | 调用率 |
+|---|---|---|---|---|
+| GSM8K 全量 1319 | 46.7% | **63.7%** | **+17.0** | 0.97 → 0.81 |
+| MATH-500 | 39.4% | **47.8%** | **+8.4** | 0.86 → 0.75 |
+
+**方差底（一直缺的那一项）**：同一配置重跑三次 63.68 / 64.44 / 63.84 → **同机 stdev 0.39**；
+换机器+换精度（T4/fp16）再偏 0.75 点。所以 **±2.6、±4.4 这类结论的噪声地板约 0.4（同机）/1.1（跨机）**，
+站得住。
+
+### 顺带证伪了一个 prompt 块捷
+
+想着不重训、只把「什么算必须调工具」写进 system prompt（`family_hint`）就能压掉过度调用。
+musttool 200 上（A100/bf16）：
+
+| 配置 | acc | 调用率 |
+|---|---|---|
+| ckpt + 默认 prompt | **99.0%** | 1.00 |
+| ckpt + `family_hint` | 92.5% | 0.83 |
+
+按家族拆开才看得到真相：`easy` 只从 1.00 降到 0.92，而 **`long_sum` 被压成 0 次调用、
+准确率 100% → 50%**。**prompt 只是在家族之间搬运气量，不是真学会选择**，总分 99.0 → 92.5 反而倒退。
+⇒ 选择性调用只能靠训练（E8：惩罚从 `−w/4` 提到 `−w`），代码开关是 `AGENTIC_RL_SELECTIVE_PENALTY_RATIO`。
+
 ## 8. Limitations
 
 - **只有 1.7B**，且没有做冷启动 SFT。ReTool 那类工作先合成"思考+代码"轨迹做 SFT 再上 RL，本仓库跳过了这一步——这正是它没跑赢纯 CoT 的最可能原因。
@@ -198,8 +241,10 @@ G4 跑 140 步，`critic/score/mean` 0.661 → 0.833（第 80 步后走平）。
 
 ## 9. 如果只有一分钟
 
-> 我用 GRPO 在单卡 L4 上训了 Qwen3-1.7B 的工具调用能力，把它从 prompt Agent 的 46.0% 修到 67.2%（+21.2）。
+> 我用 GRPO 在单卡上训了 Qwen3-1.7B 的工具调用能力。同口径（tok2048）下它把 prompt Agent 的 46.7% 拉到 63.7%
+> （+17.0），MATH 从 39.4% 到 47.8%（+8.4），同机重跑标准差 0.39 点。
 > 但进一步做干预实验后发现，这个数字仍然低于同权重"不用工具"的 78.2%——于是我把工具的成本拆成了两个可量化来源
 > （工具 schema −4.4、提示词提到工具 −4.4，MATH 上近似可加），并给出分题型策略：
 > GSM8K 用连续长 CoT + 按需调用（77.5），MATH 干脆不用工具（66.2）。
+> 另外证伪了"只改 prompt 就能学会选择性调用"：它能压低总调用率，代价是某个题型直接不再用工具。
 > 工程上主要解决的是 24 GB 卡上的 FSDP2/bf16 内存布局、多轮 loss mask、以及一条坏样本会打死整份评测的容错问题。

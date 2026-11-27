@@ -123,3 +123,30 @@ TOOL_PROMPT_VARIANTS["cot_first"] = REACT_COT_FIRST_SYSTEM_PROMPT
 #   若分数掉到 ReAct 水平（~52）→ schema 单独就能解释全部损耗；
 #   若仍在 61–65 附近 → 提示词文字也占一份，等于两格各自独立起作用。
 TOOL_PROMPT_VARIANTS["plain"] = COT_SYSTEM_PROMPT
+
+
+# E8-P1（2026-11-26）：Day 41 的失败模式是「该不该调工具」没学会——`easy`/`big_mul`
+# 的调用率仍 1.00，而默认 prompt 里那句 "Use the tool for arithmetic" 一直在推它调。
+# 这个变体**不重训**，只把「什么算必须调 / 什么算不值得调」写清，用来区分：
+#   若调用率能压下来 → 病根是 prompt 没给判断依据，不值 6 小时重训；
+#   若压不下来 → 才轮到对称惩罚（AGENTIC_RL_SELECTIVE_PENALTY_RATIO=1.0）重训。
+# 注意：这里只给**可部署**的策略文字，不注入真实家族标签（评测时也拿不到）。
+_FAMILY_HINT_ADDENDUM = """
+Before writing any solution, decide whether this problem needs the interpreter at all.
+
+It needs the tool when the arithmetic is long or easy to get wrong:
+- multiplying or dividing numbers that have many digits, or several multiplications chained;
+- adding a long list of numbers;
+- modular exponentiation or other big powers;
+- the same computation repeated many times in a loop;
+- any value you want to verify before you commit to it.
+
+It does not need the tool when the whole problem is one or two small operations you can carry
+out exactly in your head. In that case answer directly: an extra tool call there only costs
+turns, and the observation never contains anything you did not already know.
+
+Do not default to calling the tool. Pick deliberately, once, and then stay consistent.
+"""
+
+REACT_FAMILY_HINT_SYSTEM_PROMPT = REACT_TOOL_SYSTEM_PROMPT + _FAMILY_HINT_ADDENDUM
+TOOL_PROMPT_VARIANTS["family_hint"] = REACT_FAMILY_HINT_SYSTEM_PROMPT

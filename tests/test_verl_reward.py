@@ -146,11 +146,46 @@ def test_selective_reward_rewards_calling_when_needed(monkeypatch):
 
 
 def test_selective_reward_penalizes_unnecessary_calls(monkeypatch):
-    """不该调（一步算术）却调了 → −w/4。"""
+    """不该调（一步算术）却调了 → −w×0.25（默认比例，和 Day 41 那组一致）。"""
     from agentic_rl.rewards.verl_reward import compute_score
     monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
+    monkeypatch.delenv("AGENTIC_RL_SELECTIVE_PENALTY_RATIO", raising=False)
     text = "Compute 5 × 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(5*7)\"}}</tool_call> <observation>python exit_code=0</observation> \\boxed{35}"
     r = compute_score(solution_str=text, ground_truth="35", data_source="gsm8k", extra_info={"task_family": "big_mul"})
+    assert r["selective_bonus"] == -0.05
+
+
+def test_selective_penalty_ratio_symmetric(monkeypatch):
+    """E8：ratio=1.0 时「不该调却调了」与「该调却没调」惩罚同量级。"""
+    from agentic_rl.rewards.verl_reward import compute_score
+    monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
+    monkeypatch.setenv("AGENTIC_RL_SELECTIVE_PENALTY_RATIO", "1.0")
+    called = "Compute 5 × 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(5*7)\"}}</tool_call> \\boxed{35}"
+    r_call = compute_score(
+        solution_str=called, ground_truth="35", data_source="gsm8k", extra_info={"task_family": "easy"}
+    )
+    assert r_call["selective_bonus"] == -0.2
+    # 对称：该调没调也是 −w
+    missed = "Compute 1234567 ÷ 23. \\boxed{53677}"
+    r_miss = compute_score(
+        solution_str=missed, ground_truth="53677", data_source="gsm8k", extra_info={"task_family": "big_div"}
+    )
+    assert r_miss["selective_bonus"] == -0.2
+    # 不该调且没调 → 0；不调用本身就够好了，不再额外加钱
+    quiet = "Compute 5 × 7. \\boxed{35}"
+    r_quiet = compute_score(
+        solution_str=quiet, ground_truth="35", data_source="gsm8k", extra_info={"task_family": "easy"}
+    )
+    assert r_quiet["selective_bonus"] == 0.0
+
+
+def test_selective_penalty_ratio_clamped_input(monkeypatch):
+    """ratio 读不到/写错时退回 0.25，不让权重静默变成 0（Day 41 的教训：配置没生效最难查）。"""
+    from agentic_rl.rewards.verl_reward import compute_score
+    monkeypatch.setenv("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.2")
+    monkeypatch.setenv("AGENTIC_RL_SELECTIVE_PENALTY_RATIO", "not-a-number")
+    text = "Compute 5 × 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(5*7)\"}}</tool_call> \\boxed{35}"
+    r = compute_score(solution_str=text, ground_truth="35", data_source="gsm8k", extra_info={"task_family": "easy"})
     assert r["selective_bonus"] == -0.05
 
 

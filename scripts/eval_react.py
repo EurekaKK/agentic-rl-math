@@ -80,8 +80,16 @@ def main() -> int:
 
     dtype = args.dtype
     if dtype == "auto":
-        dtype = "bfloat16" if torch.cuda.is_bf16_supported() else "float16"
-    print(f"[eval] dtype={dtype} bf16_supported={torch.cuda.is_bf16_supported()}", flush=True)
+        # 2026-11-26：torch 2.11 在 T4（sm_75）上 `is_bf16_supported()` 返回 True，
+        # vLLM 拿到 bfloat16 后直接「Bfloat16 is only supported on GPUs with compute
+        # capability of at least 8.0」报错退出（Day 42 实测）。语算能力是硬条件，先查它。
+        caps = torch.cuda.get_device_capability(0)
+        dtype = "bfloat16" if caps[0] >= 8 and torch.cuda.is_bf16_supported() else "float16"
+    print(
+        f"[eval] dtype={dtype} sm_{''.join(map(str, torch.cuda.get_device_capability(0)))}"
+        f" bf16_supported={torch.cuda.is_bf16_supported()}",
+        flush=True,
+    )
 
     from vllm import LLM
 
