@@ -81,13 +81,10 @@ $RT run "${RUNTIME}" "cd /content/agentic_rl && /content/venv/bin/python scripts
 # 4. 开训（对称惩罚；其余与 sel140mix 一致）
 # ---------------------------------------------------------------------------
 say "启动训练 ${RUN}：STEPS=${STEPS} SELECTIVE_REWARD_WEIGHT=0.2 PENALTY_RATIO=1.0"
-$RT run "${RUNTIME} \"cd /content/agentic_rl && setsid nohup env \
-STEPS=${STEPS} TRAIN_BS=32 MINI_BS=16 SAVE_FREQ=20 \
-SELECTIVE_REWARD_WEIGHT=0.2 SELECTIVE_PENALTY_RATIO=1.0 TOOL_REWARD_WEIGHT=0.0 \
-REWARD_DEBUG=1 \
-TRAIN_FILES=/content/agentic_rl/data/processed/mix_train_tool.parquet \
-RUN=${RUN} CKPT_SYNC=0 AUTO_FINISH=0 \
-bash scripts/colab/train_colab.sh > /content/logs/launcher_${RUN}.log 2>&1 < /dev/null & echo launched\""
+# 注意：$RT run 的第二个参数是「一整条命令」，不能再嵌一层双引号——
+# 之前写成 "${RUNTIME} \"cd ...\"" 会把 runtime 名和命令拼成一个 argv，直接 IndexError。
+TRAIN_CMD="cd /content/agentic_rl && setsid nohup env STEPS=${STEPS} TRAIN_BS=32 MINI_BS=16 SAVE_FREQ=20 SELECTIVE_REWARD_WEIGHT=0.2 SELECTIVE_PENALTY_RATIO=1.0 TOOL_REWARD_WEIGHT=0.0 REWARD_DEBUG=1 TRAIN_FILES=/content/agentic_rl/data/processed/mix_train_tool.parquet RUN=${RUN} CKPT_SYNC=0 AUTO_FINISH=0 bash scripts/colab/train_colab.sh > /content/logs/launcher_${RUN}.log 2>&1 < /dev/null & echo launched"
+$RT run "${RUNTIME}" "${TRAIN_CMD}"
 
 sleep 90
 $RT run "${RUNTIME}" "tail -n 5 /content/logs/launcher_${RUN}.log 2>/dev/null; cat /tmp/reward_debug.txt 2>/dev/null | head -2"
