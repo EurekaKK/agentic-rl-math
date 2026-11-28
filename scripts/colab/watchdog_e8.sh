@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# E8 watchdog：由 launchd 每 10 分钟唤醒一次，确保「监控 + 收尾评测」这条流水线一直活着。
+# E8 watchdog：由 Orca automation（每 10 分钟唤醒 pi agent）调用一次，确保「监控 + 收尾评测」一直活着。
 #
 #   bash scripts/colab/watchdog_e8.sh
 #
 # 判断逻辑（幂等）：
-#   - SUMMARY.md 已存在 → 全部做完，什么都不做（launchd 任务可以被卸掉）
+#   - SUMMARY.md 已存在 → 全部做完，什么都不做（automation 靠 precheck 自动跳过）
 #   - monitor_train 在跑 → 监控正常，只补一次 after_e8 的「训练是否结束」检查
 #   - 否则 → 把 monitor 和 after_e8 都拉起来
 # 为什么要两个进程：monitor 负责每 10 步合并并拉回权重；after_e8 负责等训练结束再评测。

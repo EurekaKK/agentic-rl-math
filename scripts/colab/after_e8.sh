@@ -3,7 +3,7 @@
 #
 #   RUNTIME=runtimes/xxx bash scripts/colab/after_e8.sh
 #
-# 由 watchdog_e8.sh 周期拉起（launchd 每 10 分钟），所以每一步都必须可重入：
+# 由 watchdog_e8.sh 周期拉起（Orca automation 每 10 分钟），所以每一步都必须可重入：
 # 已经做完的事检测到就跳过，绝不重复跑 40 分钟的评测。
 set -uo pipefail
 
