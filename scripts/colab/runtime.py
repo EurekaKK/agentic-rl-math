@@ -171,7 +171,13 @@ def download(runtime: str, remote: str, local: str, token: str) -> None:
 
 
 def run(runtime: str, command: str, token: str) -> None:
-    """在 runtime 的默认内核里跑一段 shell，打印 stdout/stderr。"""
+    """在 runtime 上跑一段 shell，打印 stdout/stderr。
+
+    **复用固定的 session**：传 `runtime` 时 MCP 会为每次调用新建一个 session 并且一直开着
+    （官方文档："The result's session names it; reuse it as the session target, or close it"）。
+    这样几十次调用就攒出几十个内核，内存吃紧后创建 session 直接失败——
+    表现为「每个命令都 RemoteDisconnected」，2026-11-28 连磷两次在启动训练那一刻炸。
+    """
     body = json.dumps(
         {
             "method": "tools/call",
@@ -180,7 +186,7 @@ def run(runtime: str, command: str, token: str) -> None:
             "params": {
                 "name": "execute_code",
                 "arguments": {
-                    "runtime": runtime,
+                    "session": f"{runtime}/sessions/pi",
                     "code": f"import subprocess\n_r = subprocess.run(['bash','-lc',{command!r}],\n"
                     "                      capture_output=True, text=True,\n"
                     "                      errors='replace', timeout=300)\n"
