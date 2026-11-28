@@ -145,18 +145,41 @@ def _proxy(runtime: str, token: str) -> tuple[str, str]:
     return info["url"].rstrip("/"), info["token"]
 
 
+UPLOAD_CHUNK_BYTES = 30 * 1024 * 1024  # 文档要求单次请求 <50 MB 的文件数据；base64 会膨胀 4/3
+
+
 def upload(runtime: str, local: str, remote: str, token: str) -> None:
+    """上传文件。超过一个分块就按 chunk=1,2,... 分段，最后一段用 chunk=-1。
+
+    不分块会直接死在 3 GB 以上的权重上（单次 PUT 有 50 MB 限制）。
+    """
     url, proxy_token = _proxy(runtime, token)
-    data = base64.b64encode(Path(local).read_bytes()).decode()
-    body = json.dumps({"type": "file", "format": "base64", "content": data}).encode()
-    request = urllib.request.Request(
-        f"{url}/api/contents/{remote}",
-        data=body,
-        headers={"X-Colab-Runtime-Proxy-Token": proxy_token, "Content-Type": "application/json"},
-        method="PUT",
-    )
-    with urllib.request.urlopen(request) as response:
-        print(f"upload {response.status} → {remote} ({len(data) * 3 // 4 // 1024} KiB)")
+    data = Path(local).read_bytes()
+    total = len(data)
+    if total <= UPLOAD_CHUNK_BYTES:
+        chunks = [(data, None)]
+    else:
+        chunks = []
+        for index, start in enumerate(range(0, total, UPLOAD_CHUNK_BYTES), start=1):
+            piece = data[start : start + UPLOAD_CHUNK_BYTES]
+            last = start + UPLOAD_CHUNK_BYTES >= total
+            chunks.append((piece, -1 if last else index))
+
+    for index, (piece, chunk) in enumerate(chunks, start=1):
+        body: dict = {"type": "file", "format": "base64", "content": base64.b64encode(piece).decode()}
+        if chunk is not None:
+            body["chunk"] = chunk
+        request = urllib.request.Request(
+            f"{url}/api/contents/{remote}",
+            data=json.dumps(body).encode(),
+            headers={"X-Colab-Runtime-Proxy-Token": proxy_token, "Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(request, timeout=300) as response:
+            status = response.status
+        if len(chunks) > 1:
+            print(f"  chunk {index}/{len(chunks)} ({len(piece) // 1024 // 1024} MiB) → {status}")
+    print(f"upload {remote} ({total // 1024 // 1024} MiB, {len(chunks)} 块)")
 
 
 def download(runtime: str, remote: str, local: str, token: str) -> None:

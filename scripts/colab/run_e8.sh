@@ -27,12 +27,15 @@ curl -s -o /dev/null -m 15 https://oauth2.googleapis.com/token \
 # ---------------------------------------------------------------------------
 # 1. 抢卡（复用已有的 A100/L4，避免重复开）
 # ---------------------------------------------------------------------------
-RUNTIME=""
+# 允许直接指定（例如用自己在浏览器里开的 G4）：RUNTIME=runtimes/xxx bash run_e8.sh
+RUNTIME=${RUNTIME:-}
+if [ -z "${RUNTIME}" ]; then
 while [ -z "${RUNTIME}" ] && IFS= read -r line; do
   case "${line}" in
     *A100*|*L4*) RUNTIME=$(echo "${line}" | awk '{print $1}') ;;
   esac
 done < <($RT list 2>/dev/null || true)
+fi
 
 if [ -n "${RUNTIME}" ]; then
   say "复用已有 runtime ${RUNTIME}"
