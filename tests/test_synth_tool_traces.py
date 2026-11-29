@@ -200,3 +200,48 @@ def test_generated_code_actually_runs(value: str):
     tool_message = next(m for m in messages if m["role"] == "tool")
     assert value in str(tool_message["content"])
     assert "exit_code=0" in str(tool_message["content"])
+
+
+def test_teacher_trace_helpers():
+    """teacher 版合成脚本的纯函数：mix 解析、消息组装、格式校验（不联网）。"""
+    import importlib.util
+
+    path = REPO_ROOT / "scripts" / "synth_teacher_traces.py"
+    spec = importlib.util.spec_from_file_location("synth_teacher", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod.parse_mix("verify:0.7,no-call:0.3") == {"verify": 0.7, "no-call": 0.3}
+    assert mod.parse_mix("verify") == {"verify": 1.0}
+
+    verify = mod.build_messages("verify", "Q")
+    assert "at least" in verify[0]["content"] and verify[1]["content"] == "Q"
+    no_call = mod.build_messages("no-call", "Q")
+    assert "must NOT call" in no_call[0]["content"]
+    natural = mod.build_messages("natural", "Q")
+    assert "must NOT call" not in natural[0]["content"] and "at least" not in natural[0]["content"]
+
+    good = {
+        "messages": [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "q"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                                                                 "function": {"name": "python",
+                                                                              "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "<observation/>"},
+            {"role": "assistant", "content": "答案是 \\boxed{3}"},
+        ]
+    }
+    assert mod.validate_trace(good) is None
+
+    leaked = json.loads(json.dumps(good))
+    leaked["messages"][2]["content"] = '<tool_call>{"name":"python"}</tool_call>'
+    assert "混进了 <tool_call>" in mod.validate_trace(leaked)
+
+    orphan = json.loads(json.dumps(good))
+    orphan["messages"][3]["tool_call_id"] = "other"
+    assert "没有对应的 tool 回包" in mod.validate_trace(orphan)
+
+    no_box = json.loads(json.dumps(good))
+    no_box["messages"][-1]["content"] = "答案是 3"
+    assert "\\boxed" in mod.validate_trace(no_box)
