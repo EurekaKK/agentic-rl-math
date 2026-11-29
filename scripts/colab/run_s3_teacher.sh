@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# S3 冷启动 SFT（用 deepseek 老师合成的轨迹）上机：装环境 → 传数据 → 全参 SFT → 拉回权重。
+#
+#   RUNTIME=runtimes/xxx bash scripts/colab/run_s3_teacher.sh
+#
+# 和旧的 `run_s3.sh` 的区别只在**数据来源**：旧的是「我们自己的 greedy CoT + 规则插入调用」，
+# 新的是「deepseek-v4.1-flash 现场跑工具生成的真多轮轨迹」（见 scripts/synth_teacher_traces.py）。
+# 训练器仍是自写的 `scripts/sft_tool.py`——verl 0.9.1 的 sft_trainer 与装着的 transformers
+# 不兼容，import 就炸（见 scripts/sft_tool.py 头注释）。
+#
+# 权重一定要拉回本地：Colab runtime 会被回收，SFT 3.3GB 权重随会话一起消失（2026-11-21 踩过）。
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+RT="python3 ${REPO}/scripts/colab/runtime.py"
+RUNTIME=${RUNTIME:?需要 RUNTIME=runtimes/xxx}
+DATA_DIR=${DATA_DIR:-${REPO}/data/processed/sft}
+PREFIX=${PREFIX:-sft_tool_coldstart}
+EPOCHS=${EPOCHS:-2}
+LR=${LR:-5e-5}
+MAX_LEN=${MAX_LEN:-4096}
+OUT_LOCAL=${OUT_LOCAL:-${REPO}/results/s3_teacher/hf_sft}
+
+say() { echo "== [$(date '+%H:%M:%S')] $* =="; }
+run() { $RT run "${RUNTIME}" "$1"; }
+
+curl -s -o /dev/null -m 15 https://oauth2.googleapis.com/token || { echo "!! 网络不通"; exit 1; }
+[ -f "${DATA_DIR}/${PREFIX}_train.parquet" ] || {
+  echo "!! 缺数据 ${DATA_DIR}/${PREFIX}_train.parquet（先跑 scripts/build_sft_tool_parquet.py）"; exit 1; }
+say "数据：$(du -sh "${DATA_DIR}/${PREFIX}_train.parquet" | cut -f1) train + $(du -sh "${DATA_DIR}/${PREFIX}_val.parquet" | cut -f1) val"
+
+# 1. 代码 + 环境
+bash "${REPO}/scripts/colab/make_bundle.sh" >/dev/null
+if ! run "test -d /content/agentic_rl/src/agentic_rl && echo C" | grep -q C; then
+  $RT upload "${RUNTIME}" "${REPO}/results/colab/agentic_rl.tgz" content/agentic_rl.tgz
+  run "tar -xzf /content/agentic_rl.tgz -C /content 2>/dev/null; ls /content/agentic_rl | head -2"
+fi
+if ! run "test -x /content/venv/bin/python && echo V" | grep -q V; then
+  say "装环境（约 3–8 分钟）"
+  run "mkdir -p /content/logs && setsid nohup bash /content/agentic_rl/scripts/colab/setup_colab.sh > /content/logs/setup_detached.log 2>&1 < /dev/null & echo started"
+  for _ in $(seq 1 40); do
+    sleep 30
+    run "grep -q '完成 ====' /content/logs/setup_detached.log && echo DONE" 2>/dev/null | grep -q DONE && break
+  done
+fi
+run "test -x /content/venv/bin/python && echo VENV_OK"
+
+# 2. 传数据
+run "mkdir -p /content/data/sft"
+# sft_tool.py 只吃 train（没有 --val-data），val 仍传上去留作后续评测/自查
+for f in "${PREFIX}_train.parquet" "${PREFIX}_val.parquet"; do
+  [ -f "${DATA_DIR}/${f}" ] || continue
+  if ! run "test -f /content/data/sft/${f} && echo HAVE" | grep -q HAVE; then
+    $RT upload "${RUNTIME}" "${DATA_DIR}/${f}" "content/data/sft/${f}"
+  fi
+done
+run "ls -lh /content/data/sft/"
+
+# 3. 全参 SFT
+say "启动 SFT（${EPOCHS} epoch，lr ${LR}）"
+run "cd /content/agentic_rl && setsid nohup env PYTHONUNBUFFERED=1 /content/venv/bin/python scripts/sft_tool.py --data /content/data/sft/${PREFIX}_train.parquet --model /content/models/Qwen3-1.7B --out /content/checkpoints/sft_tool_teacher --epochs ${EPOCHS} --lr ${LR} --batch-size 8 --grad-accum 4 --max-len ${MAX_LEN} --log-every 20 > /content/logs/sft_teacher.log 2>&1 < /dev/null & echo launched"
+
+sleep 90
+run "tail -n 5 /content/logs/sft_teacher.log 2>/dev/null || echo '(日志还没出来)'"
+
+# 4. 等训练结束，然后把权重拉回本地
+say "等待 SFT 完成（Ctrl-C 不会杀掉远端进程）"
+for _ in $(seq 1 120); do
+  sleep 60
+  run "tail -n 1 /content/logs/sft_teacher.log 2>/dev/null | cut -c1-110"
+  if run "test -f /content/checkpoints/sft_tool_teacher/config.json && echo DONE" | grep -q DONE; then
+    break
+  fi
+done
+
+if run "test -f /content/checkpoints/sft_tool_teacher/model.safetensors && echo OK" | grep -q OK; then
+  say "拉回权重（3.3 GB，约 6 分钟）"
+  mkdir -p "${OUT_LOCAL}"
+  for f in config.json generation_config.json tokenizer.json tokenizer_config.json \
+           vocab.json merges.txt chat_template.jinja model.safetensors; do
+    run "test -f /content/checkpoints/sft_tool_teacher/${f} && echo Y" | grep -q Y || continue
+    $RT download "${RUNTIME}" "content/checkpoints/sft_tool_teacher/${f}" "${OUT_LOCAL}/${f}" || true
+  done
+  du -sh "${OUT_LOCAL}"
+  say "完成。权重在 ${OUT_LOCAL}"
+else
+  echo "!! SFT 没产出权重，看 /content/logs/sft_teacher.log"
+  exit 1
+fi
