@@ -55,6 +55,49 @@ def test_load_problems_parquet(tmp_path):
     assert problems[0].dataset == "math"
 
 
+def test_load_problems_verl_parquet(tmp_path):
+    """verl 预处理后的 parquet（prompt 是 chat 列表、答案在 reward_model/extra_info 里）。
+
+    2026-11-29：E8 收尾评测直接拿 `data/processed/gsm8k_test.parquet` 跑，
+    旧加载器只认顶层 `question/problem/prompt` 字符串，1319 条全部 KeyError。
+    """
+    pyarrow = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    table = pyarrow.table(
+        {
+            "data_source": ["openai/gsm8k"],
+            "prompt": [[{"role": "system", "content": "be careful"},
+                        {"role": "user", "content": "Janet 卖鸭蛋，赚多少？"}]],
+            "reward_model": [{"style": "rule", "ground_truth": "18"}],
+            "extra_info": [{"split": "test", "index": 0,
+                            "question": "Janet 卖鸭蛋，赚多少？",
+                            "answer": "算一下\n#### 18"}],
+        }
+    )
+    path = tmp_path / "gsm8k_test.parquet"
+    pq.write_table(table, path)
+
+    problems = load_problems(path, "gsm8k")
+    assert len(problems) == 1
+    # 用 extra_info.question 而不是 chat 列表里的那条，保证题面与基线一致
+    assert problems[0].question == "Janet 卖鸭蛋，赚多少？"
+    assert problems[0].gold == "18"
+    assert problems[0].id == "0"
+
+
+def test_load_problems_prompt_messages_fallback(tmp_path):
+    """连 extra_info 都没有时，退回到 prompt 列表里最后一条 user 内容。"""
+    path = tmp_path / "math.jsonl"
+    path.write_text(
+        '{"prompt": [{"role": "user", "content": "What is 2+2?"}], "answer": "4"}\n',
+        encoding="utf-8",
+    )
+    problems = load_problems(path, "math")
+    assert problems[0].question == "What is 2+2?"
+    assert problems[0].gold == "4"
+
+
 def test_load_problems_rejects_unknown_suffix(tmp_path):
     path = tmp_path / "data.csv"
     path.write_text("question,answer\n", encoding="utf-8")

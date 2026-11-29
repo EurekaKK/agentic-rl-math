@@ -51,17 +51,49 @@ def _read_rows(path: Path) -> list[dict]:
     raise ValueError(f"不支持的文件格式：{path}（只支持 .jsonl / .parquet）")
 
 
+def _message_text(messages: object) -> str:
+    """从 chat 消息列表里取最后一条 user 内容（verl 的 ``prompt`` 字段就是这个形状）。"""
+    if not isinstance(messages, list):
+        return ""
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    return ""
+
+
 def _question_of(row: dict) -> str:
-    for key in ("question", "problem", "prompt"):
+    for key in ("question", "problem"):
         value = row.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
+    # verl 预处理后的 parquet（Day 23 起训练用的口径）：题面在 extra_info 里，prompt 是 chat 列表。
+    # 优先用 extra_info.question，保证「评测题面」与基线一致，不被 chat 模板包一层。
+    extra = row.get("extra_info")
+    if isinstance(extra, dict):
+        for key in ("question", "problem", "prompt"):
+            value = extra.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    value = row.get("prompt")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    text = _message_text(value)
+    if text:
+        return text
     raise KeyError(f"样本里找不到题面字段（question/problem/prompt）：{list(row)}")
 
 
 def _gold_of(row: dict, dataset: DatasetName) -> str:
-    answer = row.get("answer") or row.get("final_answer") or ""
-    answer = str(answer).strip()
+    answer = row.get("answer") or row.get("final_answer")
+    if not answer and isinstance(row.get("reward_model"), dict):
+        # verl 的 rule reward 把标准答案放在 reward_model.ground_truth
+        answer = row["reward_model"].get("ground_truth") or row["reward_model"].get("answer")
+    if not answer and isinstance(row.get("extra_info"), dict):
+        answer = row["extra_info"].get("answer") or row["extra_info"].get("final_answer")
+    answer = str(answer).strip() if answer is not None else ""
     if dataset == "gsm8k":
         extracted = extract_gsm8k_answer(answer)
         if extracted is not None:
@@ -84,6 +116,12 @@ def load_problems(
     problems: list[Problem] = []
     for index, row in enumerate(rows):
         raw_id = row.get("id", row.get("unique_id", index))
+        if raw_id is None:
+            extra = row.get("extra_info")
+            if isinstance(extra, dict):
+                raw_id = extra.get("index", index)
+            else:
+                raw_id = index
         problems.append(
             Problem(
                 id=str(raw_id),

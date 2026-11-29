@@ -70,6 +70,8 @@ configs/         实验配置
 - **torch 一定要写全版本号**，比如 `torch==2.11.0+cu128`。只写 `torch` 时，pip 和 uv 会优先装 PyPI 上更新的默认构建，而不是 `--find-links` 里的 CUDA 版本。
 - 安装 vLLM 和 verl 时，以它们要求的 torch 版本为准；能用 verl 官方镜像就用镜像。依赖记录在仓库里。
 - 运行脚本统一设置 `HF_ENDPOINT` 和 `PYTHONUNBUFFERED=1`（否则经过 `tee` 的日志会攒一大段才写）。
+- **评测启动必须带 `PATH=/content/venv/bin:$PATH`**：vLLM→flashinfer 的采样 kernel 走 JIT，会 `subprocess` 调 `ninja`；venv 里装了 ninja 但不在 PATH 就会 `Engine core initialization failed`（2026-11-29 白等 1 小时）。同理 `nvcc` 在 `/usr/local/cuda/bin`。
+- **`eval_react.py` 是边跑边写 jsonl 的**，用「文件存在」判断评测完成会把半截文件当结果（实测 MATH-500 拉到 24/500 就出了汇总）。判断完成要看日志里的 `acc=` 或行数等于数据集大小。
 - 启动前看一眼 `nvidia-smi`；长任务一律放 tmux，日志用 `tee` 写到数据盘。
 
 ### verl v0.9.1 单卡（A100 80G / 47GB 内存）实测配置（2026-11-07）

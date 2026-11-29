@@ -35,6 +35,9 @@ MCP_CONFIG = Path.home() / ".pi" / "agent" / "mcp.json"
 AUTH_FILE = Path.home() / ".pi" / "agent" / "mcp-auth.json"
 SERVER_NAME = "colab"
 SERVER_URL = "https://colaboratory.googleapis.com/mcp"
+# 同一个 session 的执行是串行的，多个 agent/定时任务一起打还会互相打断（表现为「只回一个
+# session 名、stdout 全空」）。默认沿用 pi，需要隔离时用 COLAB_SESSION 指定自己的。
+SESSION_NAME = os.environ.get("COLAB_SESSION", "pi")
 # mcp-auth.json 的键是 `mcp__<server>|<url>`（pi 的 mcpNamespace 命名），不是服务器名本身。
 STORE_KEY = f"mcp__{SERVER_NAME}|{SERVER_URL}"
 
@@ -209,7 +212,7 @@ def run(runtime: str, command: str, token: str) -> None:
             "params": {
                 "name": "execute_code",
                 "arguments": {
-                    "session": f"{runtime}/sessions/pi",
+                    "session": f"{runtime}/sessions/{SESSION_NAME}",
                     "code": f"import subprocess\n_r = subprocess.run(['bash','-lc',{command!r}],\n"
                     "                      capture_output=True, text=True,\n"
                     "                      errors='replace', timeout=300)\n"
@@ -222,7 +225,8 @@ def run(runtime: str, command: str, token: str) -> None:
     # MCP 的 execute_code 会偶发 `RemoteDisconnected`（实测装环境的高负载期间尤其容易），
     # 而这条路径在轮询里被高频调用，所以必须自带重试，否则长流程会被一次抖动打断。
     last: Exception | None = None
-    for attempt in range(1, 5):
+    attempts = 6
+    for attempt in range(1, attempts + 1):
         request = urllib.request.Request(
             SERVER_URL,
             data=body,
@@ -237,19 +241,29 @@ def run(runtime: str, command: str, token: str) -> None:
             result = payload.get("result", {}).get("structuredContent") or payload
             # stdout 和 stderr 都要打：远端 python 报错时只有 stderr 有内容，
             # 只打 stdout 会让失败看起来像「什么都没干」（2026-11-27 踩过）。
-            print(result.get("stdout") or "")
+            out = result.get("stdout") or ""
+            if out.lstrip().startswith('{"session"'):
+                # 内核忙/被打断时只回一个 session 名（2026-11-29：调用方把这段
+                # JSON 当成 ckpt 号，险些把权重合并到 global_step_{"session"...}）。
+                raise RuntimeError(f"只回了 session 名（内核忙）：{out.strip()[:120]}")
+            print(out)
             if result.get("stderr"):
                 print(result["stderr"], file=sys.stderr)
             if result.get("executionError"):
                 print(json.dumps(result["executionError"], ensure_ascii=False)[-600:], file=sys.stderr)
             if not result.get("stdout") and not result.get("stderr"):
-                print(json.dumps(result, ensure_ascii=False)[:800])
+                # 只回来一个 session 名 = 这段代码压根没跑（内核里的执行被打断/取消），
+                # 不能当成功返回，否则调用方会把「什么都没发生」当成正常结果。
+                raise RuntimeError(f"空结果（执行被打断？）：{json.dumps(result, ensure_ascii=False)[:200]}")
             return
         except Exception as exc:  # noqa: BLE001 - 网络/连接抖动都该重试
             last = exc
-            if attempt < 4:
-                time.sleep(3 * attempt)
-    raise SystemExit(f"execute_code 连续 4 次失败：{last}")
+            if attempt < attempts:
+                # 429 是 Colab 侧的执行配额（多个 agent / 高频轮询一起打就会撞上），
+                # 退避要比网络抖动长得多：3s 级别的重试只会在十几秒内连撞 4 次然后放弃。
+                throttled = isinstance(exc, urllib.error.HTTPError) and exc.code == 429
+                time.sleep(min(120, (30 if throttled else 3) * attempt))
+    raise SystemExit(f"execute_code 连续 {attempts} 次失败：{last}")
 
 
 def _mcp_json(raw: str) -> dict:
