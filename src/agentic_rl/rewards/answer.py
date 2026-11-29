@@ -242,6 +242,10 @@ def _canonicalize(text: str) -> str:
 
     text = text.replace("$", "")
     text = text.replace(r"\left", "").replace(r"\right", "")
+    # 千分位写法：`1{,}234{,}567` / `1,234,567` / `1\,234`。老师模型很爱这么写，
+    # 不先去掉就会变成 `1(,)234` 判错（2026-11-29 用 deepseek 合成轨迹时实测）。
+    text = re.sub(r"\{,\}", "", text)
+    text = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", text)
     for command in (r"\,", r"\!", r"\;", r"\ "):
         text = text.replace(command, "")
 
