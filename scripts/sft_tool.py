@@ -231,7 +231,10 @@ def main() -> int:
                 model, batch["input_ids"], batch["attention_mask"], batch["labels"]
             ) / args.grad_accum
             loss.backward()
-            running += float(loss.item())
+            # 打印要还原成「每个 micro-batch 的真实 loss」：loss 已经除过 grad_accum，
+            # 之前直接 running/log_every 会让日志少一个 accum 因子（2026-11-30：
+            # 日志写 0.26，真实是 2.1，于是误以为收敛了）
+            running += float(loss.item()) * args.grad_accum
             micro += 1
             if micro % args.grad_accum == 0:
                 for group in optimizer.param_groups:

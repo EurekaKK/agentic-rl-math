@@ -41,6 +41,11 @@ def main() -> int:
     parser.add_argument("--n", type=int, default=5)
     parser.add_argument("--max-new-tokens", type=int, default=24)
     parser.add_argument("--need", type=int, default=3, help="多少条出现 <tool_call> 算通过")
+    parser.add_argument(
+        "--tokenizer",
+        default="checkpoints/models/Qwen3-1.7B-tokenizer",
+        help="用基座 tokenizer：训好的目录里的 tokenizer_config 可能带新版字段，本地老 transformers 读不了",
+    )
     args = parser.parse_args()
 
     import torch
@@ -50,7 +55,11 @@ def main() -> int:
     dtype = torch.bfloat16 if device in ("cuda", "mps") else torch.float32
     print(f"[smoke] device={device} dtype={dtype}")
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(args.model)
+    except Exception as exc:  # noqa: BLE001 - 版本不兼容时退回基座 tokenizer
+        print(f"[smoke] 用 {args.model} 的 tokenizer 失败（{type(exc).__name__}），退回 {args.tokenizer}")
+        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=dtype).to(device).eval()
 
     problems = [json.loads(line) for line in Path(args.data).read_text().splitlines() if line.strip()]
@@ -77,6 +86,7 @@ def main() -> int:
                 pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
             )
         text = tokenizer.decode(out[0][enc["input_ids"].shape[-1] :], skip_special_tokens=True)
+        # 只认生成出来的那段里的 <tool_call>（prompt 的 system 段里也有这个字符串）
         called = "<tool_call>" in text
         hits += called
         print(f"  {problem['id']:14s} {'CALL' if called else 'no  '} → {text[:60]!r}")
