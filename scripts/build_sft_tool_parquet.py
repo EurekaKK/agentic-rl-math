@@ -48,8 +48,22 @@ def import_pyarrow():
     return pa, pq
 
 
+# 调用轮的 assistant 内容补上空的 think 块。
+#
+# 为什么：Qwen3 的 chat template 只给**最后一条** assistant 消息自动加
+# `<think>\n\n</think>\n\n`，中间的调用轮不会加；而评测/RL 生成时（add_generation_prompt=True）
+# 一定会在 assistant 之后预填这个块。于是训练里「`assistant\n` 之后直接 `<tool_call>`」与
+# 推理时「`</think>` 之后接着写」对不上 —— 2026-11-30 的全参 SFT 就是这么翻的：
+# 三格评测工具调用率全 0.00，2 万步的模型学会了一律直接作答。
+# 注意中间那个空格：Qwen3 模板对「非最后一条 assistant」只在 reasoning_content
+# **非空**时才渲染 think 块；空的会被当成没有思考、直接连 <tool_call>。
+# 模板取 reasoning_content 的方式是 `<think>` 与 `</think>` 之间的文字再 lstrip('\n')，
+# 所以放一个空格就能让这个分支成立。
+THINK_PRELUDE = "<think>\n \n</think>\n\n"
+
+
 def normalize_message(message: dict) -> dict:
-    """把一条消息补齐成固定键集合，缺的置 None。"""
+    """把一条消息补齐成固定键集合，缺的置 None；调用轮补空 think 块。"""
     tool_calls = message.get("tool_calls") or None
     if tool_calls:
         tool_calls = [
@@ -63,9 +77,13 @@ def normalize_message(message: dict) -> dict:
             }
             for call in tool_calls
         ]
+    content = message.get("content") or ""
+    if tool_calls and not content.strip():
+        # 只在调用轮补；结局轮由模板自己加，重复补会出现两个 think 块
+        content = THINK_PRELUDE
     return {
         "role": message["role"],
-        "content": message.get("content") or "",
+        "content": content,
         "tool_calls": tool_calls,
         "tool_call_id": message.get("tool_call_id"),
     }

@@ -19,6 +19,10 @@ PREFIX=${PREFIX:-sft_tool_coldstart}
 EPOCHS=${EPOCHS:-2}
 LR=${LR:-5e-5}
 MAX_LEN=${MAX_LEN:-4096}
+# L4 只有 22 GB：全参 1.7B 的 bf16 权重+梯度+AdamW 状态就要 ~13.6 GB，batch 8×max_len 4096
+# 在 backward 时直接 OOM（2026-11-30 17:45 实测）。降 batch、加 grad-accum 保持等效 batch 32。
+BATCH_SIZE=${BATCH_SIZE:-4}
+GRAD_ACCUM=${GRAD_ACCUM:-8}
 OUT_LOCAL=${OUT_LOCAL:-${REPO}/results/s3_teacher/hf_sft}
 
 say() { echo "== [$(date '+%H:%M:%S')] $* =="; }
@@ -28,6 +32,13 @@ curl -s -o /dev/null -m 15 https://oauth2.googleapis.com/token || { echo "!! 网
 [ -f "${DATA_DIR}/${PREFIX}_train.parquet" ] || {
   echo "!! 缺数据 ${DATA_DIR}/${PREFIX}_train.parquet（先跑 scripts/build_sft_tool_parquet.py）"; exit 1; }
 say "数据：$(du -sh "${DATA_DIR}/${PREFIX}_train.parquet" | cut -f1) train + $(du -sh "${DATA_DIR}/${PREFIX}_val.parquet" | cut -f1) val"
+
+# SFT_WAIT_ONLY=1：远端已在训，只等产物 + 拉回（复跑用，避免再起一个进程把卡挤爆）
+WAIT_ONLY=${SFT_WAIT_ONLY:-0}
+
+if [ "${WAIT_ONLY}" = "1" ]; then
+  say "SFT_WAIT_ONLY=1：跳过装环境/传数据/启动，直接等远端产物"
+else
 
 # 1. 代码 + 环境
 bash "${REPO}/scripts/colab/make_bundle.sh" >/dev/null
@@ -57,11 +68,13 @@ done
 run "ls -lh /content/data/sft/"
 
 # 3. 全参 SFT
-say "启动 SFT（${EPOCHS} epoch，lr ${LR}）"
-run "cd /content/agentic_rl && setsid nohup env PYTHONUNBUFFERED=1 /content/venv/bin/python scripts/sft_tool.py --data /content/data/sft/${PREFIX}_train.parquet --model /content/models/Qwen3-1.7B --out /content/checkpoints/sft_tool_teacher --epochs ${EPOCHS} --lr ${LR} --batch-size 8 --grad-accum 4 --max-len ${MAX_LEN} --log-every 20 > /content/logs/sft_teacher.log 2>&1 < /dev/null & echo launched"
+say "启动 SFT（${EPOCHS} epoch，lr ${LR}，batch ${BATCH_SIZE}×accum ${GRAD_ACCUM}）"
+run "cd /content/agentic_rl && setsid nohup env PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True /content/venv/bin/python scripts/sft_tool.py --data /content/data/sft/${PREFIX}_train.parquet --model /content/models/Qwen3-1.7B --out /content/checkpoints/sft_tool_teacher --epochs ${EPOCHS} --lr ${LR} --batch-size ${BATCH_SIZE} --grad-accum ${GRAD_ACCUM} --max-len ${MAX_LEN} --log-every 20 > /content/logs/sft_teacher.log 2>&1 < /dev/null & echo launched"
 
 sleep 90
 run "tail -n 5 /content/logs/sft_teacher.log 2>/dev/null || echo '(日志还没出来)'"
+
+fi  # WAIT_ONLY
 
 # 4. 等训练结束，然后把权重拉回本地
 say "等待 SFT 完成（Ctrl-C 不会杀掉远端进程）"
@@ -69,6 +82,14 @@ for _ in $(seq 1 120); do
   sleep 60
   run "tail -n 1 /content/logs/sft_teacher.log 2>/dev/null | cut -c1-110"
   if run "test -f /content/checkpoints/sft_tool_teacher/config.json && echo DONE" | grep -q DONE; then
+    break
+  fi
+  # 远端进程挂了要立刻退，不能盲等 2 小时（2026-11-30 OOM 后白等）。
+  # 注意必须同时确认进程不在：日志可能被另一个并存进程的 Traceback 污染
+  # （2026-11-30 18:02 误判：4496 正常训练，日志里却有另一个进程的 OOM 栈）。
+  alive=$(run "pgrep -f '[s]ft_tool.py' >/dev/null && echo ALIVE" | tr -d '[:space:]')
+  if [ "${alive}" != "ALIVE" ] && run "grep -q 'Traceback' /content/logs/sft_teacher.log && echo CRASH" | grep -q CRASH; then
+    say "!! 远端 SFT 进程报错退出（见 /content/logs/sft_teacher.log）"
     break
   fi
 done

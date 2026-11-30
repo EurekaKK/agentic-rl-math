@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -34,23 +35,37 @@ from agentic_rl.tools.python_tool import PYTHON_TOOL_SCHEMA  # noqa: E402
 IGNORE = -100
 
 
-def render(tokenizer, messages, *, tools=None) -> str:
-    kwargs = {"tokenize": False, "add_generation_prompt": False}
+def render(tokenizer, messages, *, tools=None, enable_thinking=False) -> str:
+    """按 **评测/RL 用的同一套参数** 渲染。
+
+    ``enable_thinking`` 必须显式传给模板，否则默认是 True，而评测（`eval_react.py`
+    和 verl 的 `apply_chat_template_kwargs.enable_thinking=false`）用的是 False：
+
+    - False → assistant 轮开头预填 `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+    - True  → 只到 `<|im_start|>assistant\n`，内容紧接着写
+
+    2026-11-30 全参 SFT 就栽在这里：训练时调用轮渲染成 `assistant\n<tool_call>`，
+    评测时模型被迫从「已闭合的 think 块之后」续写——这个位置训练里只在**给出最终答案**时见过，
+    于是它学会了「一律直接作答」，三格评测的工具调用率全是 0.00。
+    """
+    kwargs = {"tokenize": False, "add_generation_prompt": False, "enable_thinking": enable_thinking}
     if tools:
         kwargs["tools"] = [tools]
     try:
         return tokenizer.apply_chat_template(messages, **kwargs)
     except TypeError:
+        # 老模板不认这两个参数
         kwargs.pop("tools", None)
+        kwargs.pop("enable_thinking", None)
         return tokenizer.apply_chat_template(messages, **kwargs)
 
 
-def assistant_spans(tokenizer, messages, offsets, *, tools=None) -> list[tuple[int, int]]:
+def assistant_spans(tokenizer, messages, offsets, *, tools=None, enable_thinking=False) -> list[tuple[int, int]]:
     """返回 assistant 轮次对应的 token 区间（左闭右开）。"""
     spans: list[tuple[int, int]] = []
     prev_chars = 0
     for k in range(1, len(messages) + 1):
-        chars = len(render(tokenizer, messages[:k], tools=tools))
+        chars = len(render(tokenizer, messages[:k], tools=tools, enable_thinking=enable_thinking))
         if messages[k - 1].get("role") == "assistant":
             # offset mapping 里，(start, end) 是字符区间
             idx = [i for i, (s, e) in enumerate(offsets) if s >= prev_chars and e <= chars]
@@ -61,19 +76,21 @@ def assistant_spans(tokenizer, messages, offsets, *, tools=None) -> list[tuple[i
 
 
 class ToolSFTDataset(Dataset):
-    def __init__(self, rows, tokenizer, *, max_len: int, tools=None):
+    def __init__(self, rows, tokenizer, *, max_len: int, tools=None, enable_thinking=False):
         self.items: list[dict] = []
         self.skipped = 0
         for row in rows:
             messages = row["messages"]
-            text = render(tokenizer, messages, tools=tools)
+            text = render(tokenizer, messages, tools=tools, enable_thinking=enable_thinking)
             enc = tokenizer(text, return_offsets_mapping=True, add_special_tokens=False)
             ids, offsets = enc["input_ids"], enc["offset_mapping"]
             if len(ids) > max_len:
                 self.skipped += 1
                 continue
             labels = [IGNORE] * len(ids)
-            for start, end in assistant_spans(tokenizer, messages, offsets, tools=tools):
+            for start, end in assistant_spans(
+                tokenizer, messages, offsets, tools=tools, enable_thinking=enable_thinking
+            ):
                 for i in range(start, end):
                     labels[i] = ids[i]
             if all(lab == IGNORE for lab in labels):
@@ -103,6 +120,31 @@ def collate(batch, pad_id: int):
     }
 
 
+def masked_lm_loss(model, input_ids, attention_mask, labels, *, chunk: int = 2048):
+    """只对 supervised 位置算 CE，logits 分块算。
+
+    `model(**batch)` 会把整批的 logits 都吐出来（batch 8 × 4096 × 151936，bf16 就 10 GB，
+    再 upcast 到 fp32 又是 20 GB），L4 的 22 GB 必定 OOM（2026-11-30 实测：第一屏 backward 就炸）。
+    这里先只跑 backbone 拿 hidden（同样长度只要 130 MB），再用 labels != -100 把 supervised
+    位置 gather 出来，只对这些位置过 lm_head，并按 chunk 分块算 CE —— 数学上和
+    `CrossEntropyLoss(ignore_index=-100)` 完全等价（同样是 non-ignored 位置的 mean）。
+    """
+    backbone = getattr(model, "model", model)
+    head = getattr(model, "lm_head", None) or model.get_output_embeddings()
+    hidden = backbone(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).last_hidden_state
+    keep = labels[:, 1:].reshape(-1) != IGNORE
+    sel = hidden[:, :-1, :].reshape(-1, hidden.size(-1))[keep]
+    tgt = labels[:, 1:].reshape(-1)[keep]
+    if tgt.numel() == 0:  # 整批都没有监督位置（理论上不会发生）
+        return hidden.sum() * 0.0
+    loss = None
+    for start in range(0, tgt.numel(), chunk):
+        logits = head(sel[start : start + chunk])
+        part = F.cross_entropy(logits.float(), tgt[start : start + chunk], reduction="sum")
+        loss = part if loss is None else loss + part
+    return loss / tgt.numel()
+
+
 def load_rows(path: str) -> list[dict]:
     table = pq.read_table(path)
     rows = table.to_pylist()
@@ -128,6 +170,11 @@ def main() -> int:
     parser.add_argument("--warmup-ratio", type=float, default=0.03)
     parser.add_argument("--log-every", type=int, default=10)
     parser.add_argument("--no-tools-schema", action="store_true", help="渲染时不注入工具 schema")
+    parser.add_argument(
+        "--enable-thinking",
+        action="store_true",
+        help="渲染时开 thinking。默认关（和 eval_react.py / verl 的 enable_thinking=false 一致）",
+    )
     args = parser.parse_args()
 
     random.seed(0)
@@ -138,7 +185,9 @@ def main() -> int:
 
     tools = None if args.no_tools_schema else PYTHON_TOOL_SCHEMA
     rows = load_rows(args.data)
-    dataset = ToolSFTDataset(rows, tokenizer, max_len=args.max_len, tools=tools)
+    dataset = ToolSFTDataset(
+        rows, tokenizer, max_len=args.max_len, tools=tools, enable_thinking=args.enable_thinking
+    )
     print(f"样本 {len(dataset)} 条，超长/无监督被跳过 {dataset.skipped} 条", flush=True)
     if not len(dataset):
         print("没有可用样本", file=sys.stderr)
@@ -178,8 +227,9 @@ def main() -> int:
     for epoch in range(math.ceil(args.epochs)):
         for batch in loader:
             batch = {k: v.to(device) for k, v in batch.items()}
-            out = model(**batch)
-            loss = out.loss / args.grad_accum
+            loss = masked_lm_loss(
+                model, batch["input_ids"], batch["attention_mask"], batch["labels"]
+            ) / args.grad_accum
             loss.backward()
             running += float(loss.item())
             micro += 1
