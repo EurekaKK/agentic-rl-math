@@ -103,6 +103,11 @@ def main() -> int:
     parser.add_argument("--prefix", default="sft_tool_coldstart")
     parser.add_argument("--max-len", type=int, default=3072)
     parser.add_argument("--val-ratio", type=float, default=0.05)
+    parser.add_argument(
+        "--nocall-ratio", type=float, default=0.15,
+        help="「全程不调工具」样本占比上限。太高会把「无脑全调」治成「无脑不调」——"
+             "2026-11-30 第一次 SFT 就是这样翻的（31% 负样本 + 222 步，模型学会一律直答）",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--tokenizer", default="checkpoints/models/Qwen3-1.7B-tokenizer"
@@ -159,6 +164,18 @@ def main() -> int:
                 continue
             lengths.append(length)
         kept.append({"messages": messages, "meta": record})
+
+    # 限制 no-call 占比：调用样本全留，负样本只留一部分
+    if args.nocall_ratio is not None:
+        rng = random.Random(args.seed)
+        calls = [row for row in kept if row["meta"].get("n_calls", 0) > 0]
+        quiet = [row for row in kept if row["meta"].get("n_calls", 0) == 0]
+        allow_quiet = int(len(calls) * args.nocall_ratio / max(1e-9, 1 - args.nocall_ratio))
+        if len(quiet) > allow_quiet:
+            rng.shuffle(quiet)
+            quiet = quiet[:allow_quiet]
+        print(f"no-call 上限 {args.nocall_ratio:.0%}：保留调用样本 {len(calls)}，负样本 {len(quiet)}")
+        kept = calls + quiet
 
     random.Random(args.seed).shuffle(kept)
     val_size = max(1, int(len(kept) * args.val_ratio)) if args.val_ratio > 0 else 0

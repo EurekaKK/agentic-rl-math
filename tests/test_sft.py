@@ -128,7 +128,8 @@ def test_sft_tool_parquet_builder_roundtrip(tmp_path):
 
     # 用 --val-ratio 0 避免切分，方便断言
     argv = ["build_sft_tool_parquet.py", "--in", str(src), "--out-dir", str(tmp_path),
-            "--prefix", "t", "--val-ratio", "0", "--tokenizer", str(tmp_path / "missing")]
+            "--prefix", "t", "--val-ratio", "0", "--nocall-ratio", "1.0",
+            "--tokenizer", str(tmp_path / "missing")]
     old = _sys.argv
     _sys.argv = argv
     try:

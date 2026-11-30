@@ -145,6 +145,36 @@ def masked_lm_loss(model, input_ids, attention_mask, labels, *, chunk: int = 204
     return loss / tgt.numel()
 
 
+def emit_probe(model, tokenizer, problems, *, tools, n=3, max_new_tokens=16) -> int:
+    """让当前模型对 n 道必须工具集的题生成一小段，数有多少条出现 <tool_call>。
+
+    只生成 16 个 token，秒级；用来在训练过程中直接看行为，而不是猜 loss。
+    """
+    messages_tpl = [
+        {"role": "system", "content": "You are a math problem solver with access to a Python interpreter tool.\n\nUse the tool for arithmetic that is long or easy to get wrong. Each call runs in a fresh process. When you know the final answer, write it in \\boxed{}."},
+    ]
+    hits = 0
+    was_training = model.training
+    model.eval()
+    for problem in problems[:n]:
+        messages = messages_tpl + [{"role": "user", "content": problem["question"]}]
+        prompt = tokenizer.apply_chat_template(
+            messages, tools=[tools] if tools else None, tokenize=False,
+            add_generation_prompt=True, enable_thinking=False,
+        )
+        enc = tokenizer(prompt, return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            out = model.generate(
+                **enc, max_new_tokens=max_new_tokens, do_sample=False,
+                pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
+            )
+        text = tokenizer.decode(out[0][enc["input_ids"].shape[-1]:], skip_special_tokens=True)
+        hits += "<tool_call>" in text
+    if was_training:
+        model.train()
+    return hits
+
+
 def load_rows(path: str) -> list[dict]:
     table = pq.read_table(path)
     rows = table.to_pylist()
@@ -169,6 +199,13 @@ def main() -> int:
     parser.add_argument("--max-len", type=int, default=4096)
     parser.add_argument("--warmup-ratio", type=float, default=0.03)
     parser.add_argument("--log-every", type=int, default=10)
+    parser.add_argument(
+        "--probe-every", type=int, default=0,
+        help="每 N 步做一次生成探针，看模型会不会发 <tool_call>（0=关闭）。2026-11-30 的教训："
+             "loss 低≠会调工具，必须直接看生成",
+    )
+    parser.add_argument("--probe-n", type=int, default=3)
+    parser.add_argument("--probe-data", default="/content/agentic_rl/data/datasets/musttool.jsonl")
     parser.add_argument("--no-tools-schema", action="store_true", help="渲染时不注入工具 schema")
     parser.add_argument(
         "--enable-thinking",
@@ -220,6 +257,12 @@ def main() -> int:
         progress = (step - warmup) / max(total_steps - warmup, 1)
         return args.lr * 0.5 * (1.0 + math.cos(math.pi * min(progress, 1.0)))
 
+    probe_problems = []
+    if args.probe_every:
+        probe_path = Path(args.probe_data)
+        if probe_path.exists():
+            probe_problems = [json.loads(l) for l in probe_path.read_text().splitlines() if l.strip()]
+
     device = "cuda"
     model.to(device)
     step, micro, running = 0, 0, 0.0
@@ -246,6 +289,9 @@ def main() -> int:
                 if step % args.log_every == 0:
                     print(f"step {step}/{total_steps} loss {running / args.log_every:.4f} lr {lr_at(step):.2e}", flush=True)
                     running = 0.0
+                if args.probe_every and step % args.probe_every == 0:
+                    hits = emit_probe(model, tokenizer, probe_problems, tools=tools, n=args.probe_n)
+                    print(f"  [probe] step {step}: {hits}/{args.probe_n} 条发出 <tool_call>", flush=True)
             if step >= total_steps:
                 break
         if step >= total_steps:

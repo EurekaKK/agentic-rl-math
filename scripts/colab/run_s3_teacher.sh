@@ -16,8 +16,10 @@ RT="python3 ${REPO}/scripts/colab/runtime.py"
 RUNTIME=${RUNTIME:?需要 RUNTIME=runtimes/xxx}
 DATA_DIR=${DATA_DIR:-${REPO}/data/processed/sft}
 PREFIX=${PREFIX:-sft_tool_coldstart}
-EPOCHS=${EPOCHS:-2}
-LR=${LR:-5e-5}
+EPOCHS=${EPOCHS:-3}
+# lr 从 5e-5 提到 2e-4：上一轮 242 步真实 loss 只从 7.8 降到 2.1（日志显示 0.26 是少乘
+# 了 grad_accum），根本没学会发 <tool_call>。2026-11-30 第二轮
+LR=${LR:-2e-4}
 MAX_LEN=${MAX_LEN:-4096}
 # L4 只有 22 GB：全参 1.7B 的 bf16 权重+梯度+AdamW 状态就要 ~13.6 GB，batch 8×max_len 4096
 # 在 backward 时直接 OOM（2026-11-30 17:45 实测）。降 batch、加 grad-accum 保持等效 batch 32。
@@ -69,7 +71,7 @@ run "ls -lh /content/data/sft/"
 
 # 3. 全参 SFT
 say "启动 SFT（${EPOCHS} epoch，lr ${LR}，batch ${BATCH_SIZE}×accum ${GRAD_ACCUM}）"
-run "cd /content/agentic_rl && setsid nohup env PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True /content/venv/bin/python scripts/sft_tool.py --data /content/data/sft/${PREFIX}_train.parquet --model /content/models/Qwen3-1.7B --out /content/checkpoints/sft_tool_teacher --epochs ${EPOCHS} --lr ${LR} --batch-size ${BATCH_SIZE} --grad-accum ${GRAD_ACCUM} --max-len ${MAX_LEN} --log-every 20 > /content/logs/sft_teacher.log 2>&1 < /dev/null & echo launched"
+run "cd /content/agentic_rl && setsid nohup env PYTHONUNBUFFERED=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True /content/venv/bin/python scripts/sft_tool.py --data /content/data/sft/${PREFIX}_train.parquet --model /content/models/Qwen3-1.7B --out /content/checkpoints/sft_tool_teacher --epochs ${EPOCHS} --lr ${LR} --batch-size ${BATCH_SIZE} --grad-accum ${GRAD_ACCUM} --max-len ${MAX_LEN} --log-every 20 --probe-every 20 --probe-n 3 > /content/logs/sft_teacher.log 2>&1 < /dev/null & echo launched"
 
 sleep 90
 run "tail -n 5 /content/logs/sft_teacher.log 2>/dev/null || echo '(日志还没出来)'"
