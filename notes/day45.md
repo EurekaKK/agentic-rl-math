@@ -129,3 +129,25 @@ model.safetensors**；而 `run_c.sh` 没校验大小就开训，verl 直接报
   这次直接 `unrecognized arguments` 报错
 - `pgrep -f xxx` 会匹配调用者自己的命令行：必须写 `pgrep -f "[x]xx"`
   （这个坑让收尾延迟了半小时，数据早就跑完了却一直以为在运行）
+
+## 8. C 实际开跑记录（2026-11-30 23:53 起）
+
+| 项 | 值 |
+|---|---|
+| 初始权重 | E8 `global_step_100`（已推到 Drive：`agentic_rl/hf/e8_sel140mix_step100/`，3.3 GB） |
+| `SELECTIVE_REWARD_WEIGHT` | **1.0**（与「答对 +1.0」同级） |
+| `SELECTIVE_PENALTY_RATIO` | 1.0 |
+| 步数 | **30**（原计划 100） |
+| 卡 | L4 22 GB（用户浏览器创建） |
+
+**为什么从 100 步降到 30 步**：L4 上实测 **8–10 分钟/步**（step1 526 s、step2 486 s），
+100 步要 13.7 小时；30 步约 4.7 小时。对照组 E8 在 G4 上是 143 s/步（硬件差 3.5 倍）。
+30 步足够看出 `easy`/`big_mul` 的调用率有没有开始下降——这才是 C 要回答的问题。
+
+**顺带解决的老问题**：这台 runtime 是浏览器创建的，用户挂了 Drive，于是把 E8 权重和
+老师合成的 4044 条轨迹一次性推到了 `MyDrive/agentic_rl/{hf/e8_sel140mix_step100,sft_data}`。
+以后换卡直接从 Drive 拉（90 秒），不用再花 50 分钟做本地上传。
+
+**大文件上传的坑**（这次踩到）：30 MB 一块传到 377 MB 处 `BrokenPipe`，留下截断文件，
+脚本没校验就开训 → `safetensors ... incomplete metadata`。已改：8 MB 一块、每块重试 3 次、
+传完比对 remote/local 字节数。
