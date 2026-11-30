@@ -106,6 +106,19 @@ Qwen3 的 chat template 只给**最后一条** assistant 自动加 `<think>\n\n<
 GSM8K ≥ 63%（允许 −5 点的容差）。达不到就说明「标量奖励塑形教不出选择性」这个结论
 在 1.0 量级上也成立，直接写进 limitations 收工。
 
+## 6.5 又一个坑：3.2 GB 权重的分块上传在 377 MB 处 BrokenPipe
+
+往远端传 E8 权重时用 30 MB 一块，传到第 13 块左右 `BrokenPipeError`，**留下一个 377 MB 的截断
+model.safetensors**；而 `run_c.sh` 没校验大小就开训，verl 直接报
+`safetensors ... incomplete metadata, file not fully covered`。
+
+修法三条：
+1. 块缩到 **8 MB**（大请求被中间代理掐断的概率明显下降）；
+2. 每块**最多重试 3 次**，仍失败就退出，不要留下截断文件；
+3. 上传完**比对 remote/local 字节数**，不一致直接中止。
+
+实测 8 MB × 411 块，速率约 1.1 MB/s，3.3 GB 约 50 分钟。
+
 ## 7. 工程收获（这些会留在仓库里）
 
 - `scripts/synth_teacher_traces.py`：老师模型合成管线，8 线程并发，分层 mix，内建格式校验
