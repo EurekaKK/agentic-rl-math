@@ -13,7 +13,10 @@ mkdir -p "${OUT}"
 
 say() { printf '== [%s] %s\n' "$(date '+%m-%d %H:%M:%S')" "$*" | tee -a "${OUT}/finish.log"; }
 
-RUNNING=$(pgrep -f synth_teacher_traces | wc -l | tr -d ' ')
+# 注意：`pgrep -f synth_teacher_traces` 会**匹配到调用者自己的命令行**（字符串出现在
+# 参数里），于是永远显示"还在跑"，收尾永远不触发（2026-11-30 被这个坑拖了半小时）。
+# 用方括号打断自我匹配：正则 `[s]ynth...` 不匹配字面量 "[s]ynth..." 自身。
+RUNNING=$(pgrep -f "[s]ynth_teacher_traces" | wc -l | tr -d ' ')
 GSM=$(wc -l < data/processed/sft/teacher_gsm8k.jsonl 2>/dev/null || echo 0)
 MATH=$(wc -l < data/processed/sft/teacher_math.jsonl 2>/dev/null || echo 0)
 say "合成进程 ${RUNNING} 个；gsm8k ${GSM} 条，math ${MATH} 条"
