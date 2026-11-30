@@ -44,10 +44,12 @@ else
 
 # 1. 代码 + 环境
 bash "${REPO}/scripts/colab/make_bundle.sh" >/dev/null
-if ! run "test -d /content/agentic_rl/src/agentic_rl && echo C" | grep -q C; then
-  $RT upload "${RUNTIME}" "${REPO}/results/colab/agentic_rl.tgz" content/agentic_rl.tgz
-  run "tar -xzf /content/agentic_rl.tgz -C /content 2>/dev/null; ls /content/agentic_rl | head -2"
-fi
+# 代码包**每次都要重传**：只判「目录存在」会让远端一直跑旧脚本。
+# 2026-11-30 就因此浪费一轮：远端 sft_tool.py 没有 --probe-every 参数，启动即报错。
+# 解包只覆盖代码（7 MB），不碰 /content/data 与 /content/checkpoints。
+bash "${REPO}/scripts/colab/make_bundle.sh" >/dev/null
+$RT upload "${RUNTIME}" "${REPO}/results/colab/agentic_rl.tgz" content/agentic_rl.tgz
+run "tar -xzf /content/agentic_rl.tgz -C /content 2>/dev/null; grep -c 'probe-every' /content/agentic_rl/scripts/sft_tool.py"
 if ! run "test -x /content/venv/bin/python && echo V" | grep -q V; then
   say "装环境（约 3–8 分钟）"
   run "mkdir -p /content/logs && setsid nohup bash /content/agentic_rl/scripts/colab/setup_colab.sh > /content/logs/setup_detached.log 2>&1 < /dev/null & echo started"
