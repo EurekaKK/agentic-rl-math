@@ -52,7 +52,13 @@ if ! run "test -f ${INIT_REMOTE}/model.safetensors && echo HAVE" | grep -q HAVE;
     $RT upload "${RUNTIME}" "${INIT_LOCAL}/${f}" "${INIT_REMOTE#/}/${f}"
   done
 fi
-run "ls -l ${INIT_REMOTE}/model.safetensors | awk '{print \$5}'"
+LOCAL_BYTES=$(wc -c < "${INIT_LOCAL}/model.safetensors" | tr -d ' ')
+REMOTE_BYTES=$(run "wc -c < ${INIT_REMOTE}/model.safetensors 2>/dev/null" | tr -d '[:space:]')
+say "权重大小 local=${LOCAL_BYTES} remote=${REMOTE_BYTES:-0}"
+if [ "${REMOTE_BYTES}" != "${LOCAL_BYTES}" ]; then
+  echo "!! 远端权重不完整（可能上传被截断），中止；先删远端文件再重跑本脚本"
+  exit 1
+fi
 
 # 3. 混合训练集（musttool 30%，与 E7/E8 同一份构造）
 say "构建 mix_train_tool.parquet"

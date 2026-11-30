@@ -148,7 +148,7 @@ def _proxy(runtime: str, token: str) -> tuple[str, str]:
     return info["url"].rstrip("/"), info["token"]
 
 
-UPLOAD_CHUNK_BYTES = 30 * 1024 * 1024  # 文档要求单次请求 <50 MB 的文件数据；base64 会膨胀 4/3
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # 文档要求单次请求 <50 MB 的文件数据；base64 会膨胀 4/3
 
 
 def upload(runtime: str, local: str, remote: str, token: str) -> None:
@@ -178,10 +178,23 @@ def upload(runtime: str, local: str, remote: str, token: str) -> None:
             headers={"X-Colab-Runtime-Proxy-Token": proxy_token, "Content-Type": "application/json"},
             method="PUT",
         )
-        with urllib.request.urlopen(request, timeout=300) as response:
-            status = response.status
+        # 3.2 GB 的权重走 30 MB 一块时实测在 377 MB 处 BrokenPipe（2026-11-30），
+        # 小块 + 每块重试能明显降低失败率；仍然失败就报错退出，不要留下截断文件。
+        last_error: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                with urllib.request.urlopen(request, timeout=300) as response:
+                    status = response.status
+                break
+            except Exception as exc:  # noqa: BLE001 - 网络抖动都重试
+                last_error = exc
+                if attempt == 3:
+                    raise SystemExit(f"上传 {remote} 第 {index}/{len(chunks)} 块失败：{exc}")
+                print(f"  ! chunk {index}/{len(chunks)} 重试（{type(exc).__name__}）")
+        else:  # pragma: no cover
+            raise SystemExit(f"上传 {remote} 失败：{last_error}")
         if len(chunks) > 1:
-            print(f"  chunk {index}/{len(chunks)} ({len(piece) // 1024 // 1024} MiB) → {status}")
+            print(f"  chunk {index}/{len(chunks)} ({len(piece) // 1024 // 1024} MiB) → {status}", flush=True)
     print(f"upload {remote} ({total // 1024 // 1024} MiB, {len(chunks)} 块)")
 
 
