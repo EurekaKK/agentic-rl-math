@@ -56,6 +56,17 @@ WEIGHTS="${OUT}/hf_sft"
 [ -f "${WEIGHTS}/model.safetensors" ] || { echo "!! SFT 权重没拉回来，停止"; exit 1; }
 say "SFT 权重已拉回：$(du -sh "${WEIGHTS}" | cut -f1)"
 
+# --- 闸门：本地冒烟「会不会调工具」（2 分钟，不用 GPU）---------------------
+# 2026-11-30 那次训完 242 步、loss 0.26，跑完 40 分钟评测才发现工具调用率 0.00。
+# 这里先看生成的头几个 token 里有没有 <tool_call>，不通过就不浪费 GPU 时间。
+say "本地冒烟：检查 SFT 权重会不会发 <tool_call>"
+if ! "${REPO}/.venv/bin/python" "${REPO}/scripts/check_sft_emission.py" --model "${WEIGHTS}"; then
+  echo "!! 冒烟不通过：模型不发 <tool_call>，跳过评测（省 40 分钟 GPU）"
+  osascript -e 'display notification "S3 SFT 冒烟不通过：模型不会调工具，已跳过评测" with title "pi · S3" sound name "Basso"' 2>/dev/null || true
+  exit 1
+fi
+say "冒烟通过，继续评测"
+
 # ---------------------------------------------------------------------------
 # 3. 权重传回远端做评测（本地拉回是为了防回收，评测还得在卡上跑）
 # ---------------------------------------------------------------------------
