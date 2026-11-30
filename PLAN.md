@@ -94,7 +94,18 @@
 - [x] **S1.8 2×2 补齐（2026-11-20 完成，1.21 CU）**：干净 CoT 文字 + 有 schema → GSM8K 75.6 / MATH 61.8。**MATH 上两个税各自 4.4 点、近似可加**（schema −4.4，提到工具的文字 −4.4，合计实测 −9.6）；**GSM8K 上 `cot_first` 文字把 schema 的代价吸收掉了**（77.5 vs 干净文字 75.6）。详见 `notes/day34.md` §16。
   ⇒ 阶段 3.5 的**前置诊断到此结束**：结论是「工具形式本身有 ~9.6 点成本，MATH 上补不回来」。下一步是 S3（改权重，门槛 MATH ≥ 66.2）或直接转 Day 38 写 README/简历，把 2×2 当核心图表。
 - [ ] **S2 二阶段 RL（L4 ~10 h / 60 步）**：从纯推理 GRPO 的 500 步 checkpoint 直接做工具 RL，不改数据。若能把 67.2% 拉回 75+，说明病根只是初值被 base 拖累，S3 的收益空间要重新估。**开跑前必须先测格式合规率与全 0 组占比，并打开 DAPO 的 `filter_groups`**，否则步数会烧在零梯度 batch 上。
-- [ ] **S3 冷启动 SFT + RL（采样 ~2 h + SFT 1–2 h + RL 60–140 步）**：只有在 S2 没补上差距时才做。
+- [~] **S3 冷启动 SFT + RL（2026-11-30 三轮全败，见 `notes/day45.md`）**：
+  用 deepseek-v4.1-flash（reasoning_effort=high + function calling）真跑沙箱，合成 4044 条 ReAct 轨迹
+  （G4/A100 同口径格式校验通过、`no-call` 负样本 0 泄漏），再全参 SFT。**三次尝试调用率都是 0**：
+  lr 5e-5/2 epoch → 三格评测 0.00；补 think 块 → 冒烟 0/5、teacher-forced loss 0.71；
+  lr 2e-4/3 epoch + 负样本 15% → 训练中探针 120 步全是 0/3。
+  排查掉三个真 bug（loss 打印少乘 grad_accum、训练/推理 think 块不一致、探针误定位到 system 段），
+  并验证训练器数学与 HF 一致、梯度 100% 覆盖、调用 token 全在 loss 内。
+  ⇒ **负结论：4000 条合成轨迹教不会 1.7B 在特定位置发 `<tool_call>` 这个单 token 决策。**
+  下一轮改为 **C：拿 E8 权重当初始点只学「不该调时别调」**（`scripts/colab/run_c.sh`，
+  `SELECTIVE_REWARD_WEIGHT` 0.2→1.0，100 步）。
+  原计划的子项（数据来源 / 合成方式 / 格式铁律）均已实现并留在仓库：`scripts/synth_teacher_traces.py`、
+  `scripts/validate_sft_data.py`、`scripts/build_sft_tool_parquet.py`、`sft_tool.py --probe-every`。
   - 数据来源：强模型（纯推理 RL checkpoint）的**正确 greedy 轨迹**，不是 T=0.9 自采样（Day 27 的教训：老师比 greedy 弱，只涨 +1.1）。
   - 合成方式：`scripts/synth_tool_traces.py` —— 把 CoT 里值得外包的算术替换成真实沙箱调用，推理文字不动；最终答案仍判对才保留；另混 30% 「不调工具」正确样本保住选择性调用。
   - 格式铁律：assistant 的 `content` 不含 `<tool_call>` 文本，调用放 `tool_calls` 字段；工具回包是 `role: "tool"`（对齐 `verl` 的 `ToolAgentLoop`）。写错不会报错，只会让效果莫名变差，测试已钉住。
