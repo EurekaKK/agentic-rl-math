@@ -57,15 +57,21 @@ echo "== Python 环境 =="
 if [ ! -d "${ROOT}/verl" ]; then
   echo "下载 verl v0.9.1 源码"
   TMP_VERL=$(mktemp -d)
-  if curl -sL --retry 3 -m 300 \
+  # VERL_TGZ：先用本地传上来的包（GitHub 不可达时唯一办法）。
+  # 本地取法：curl -sL -o verl.tgz https://codeload.github.com/volcengine/verl/tar.gz/refs/tags/v0.9.1
+  if [ -n "${VERL_TGZ:-}" ] && [ -f "${VERL_TGZ}" ]; then
+    echo "  用本地包 ${VERL_TGZ}"
+    cp "${VERL_TGZ}" "${TMP_VERL}/verl.tgz"
+  elif curl -sL --retry 3 -m 300 \
       -o "${TMP_VERL}/verl.tgz" \
       "https://codeload.github.com/volcengine/verl/tar.gz/refs/tags/v0.9.1"; then
-    tar -xzf "${TMP_VERL}/verl.tgz" -C "${TMP_VERL}"
-    mv "${TMP_VERL}/verl-0.9.1" "${ROOT}/verl"
+    :
   else
     echo "tarball 失败，回退到 git clone"
     git clone --depth 1 --branch v0.9.1 https://github.com/volcengine/verl "${ROOT}/verl"
   fi
+  tar -xzf "${TMP_VERL}/verl.tgz" -C "${TMP_VERL}"
+  mv "${TMP_VERL}/verl-0.9.1" "${ROOT}/verl"
   rm -rf "${TMP_VERL}"
 fi
 cat "${ROOT}/verl/verl/version/version" 2>/dev/null || true
