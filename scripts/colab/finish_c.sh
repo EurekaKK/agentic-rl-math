@@ -46,8 +46,13 @@ fi
 run "test -f ${HFDIR}/model.safetensors && du -sh ${HFDIR}" || { say "!! 合并失败"; exit 1; }
 
 # --- 3. 备份到 Drive（先备，再评测；评测挂了也不丢权重） --------------------
-say "备份权重到 Drive"
-run "mkdir -p ${DRIVE_LOCAL}/hf/${RUN}_step${CKPT} && rsync -a ${HFDIR}/ ${DRIVE_LOCAL}/hf/${RUN}_step${CKPT}/ && du -sh ${DRIVE_LOCAL}/hf/${RUN}_step${CKPT}"
+# API 创建的 runtime 挂不上 Drive（没有浏览器前端），这时只靠本地拉回做备份
+if run "test -d /content/drive/MyDrive && echo Y" | grep -q Y; then
+  say "备份权重到 Drive"
+  run "mkdir -p ${DRIVE_LOCAL}/hf/${RUN}_step${CKPT} && rsync -a ${HFDIR}/ ${DRIVE_LOCAL}/hf/${RUN}_step${CKPT}/ && du -sh ${DRIVE_LOCAL}/hf/${RUN}_step${CKPT}"
+else
+  say "Drive 未挂载（API 实例的常态），跳过 Drive 备份，只靠本地拉回"
+fi
 
 # --- 4. 三格评测（每格跑完立即拉回） ---------------------------------------
 DATA=/content/agentic_rl/data
