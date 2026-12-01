@@ -13,6 +13,12 @@
 #   GitHub(codeload) 可达      （verl 0.9.1 从 codeload 拉；国内经常需要加速）
 set -uo pipefail
 
+# 目标 CUDA 版本决定要装哪个 torch wheel。AutoDL 现在多为 CUDA 13.0/13.2 镜像，
+# 对应 torch 2.11.0+cu130（这套组合我们在 Colab 上全流程验证过：训练+评测都跑通）。
+TORCH_CUDA=${TORCH_CUDA:-cu130}
+TORCH_VER=${TORCH_VER:-2.11.0}
+PY_VER=${PY_VER:-312}
+
 TRY_TURBO=0
 [ "${1:-}" = "--try-turbo" ] && TRY_TURBO=1
 
@@ -54,7 +60,7 @@ fi
 
 echo "== 下载速度（各取前 20 MB 测）=="
 report "阿里云 PyPI 镜像" "$(speed 'https://mirrors.aliyun.com/pypi/web/simple/torch/')" 5
-report "阿里云 torch wheel" "$(speed 'https://mirrors.aliyun.com/pytorch-wheels/cu124/torch-2.4.0%2Bcu124-cp311-cp311-linux_x86_64.whl')" 5
+report "阿里云 torch ${TORCH_VER}+${TORCH_CUDA}" "$(speed "https://mirrors.aliyun.com/pytorch-wheels/${TORCH_CUDA}/torch-${TORCH_VER}%2B${TORCH_CUDA}-cp${PY_VER}-cp${PY_VER}-manylinux_2_28_x86_64.whl")" 5
 report "ModelScope（Qwen3 权重源）" "$(speed 'https://modelscope.cn/api/v1/models/Qwen/Qwen3-1.7B/repo?Revision=master&FilePath=config.json')" 5
 report "HF 镜像 hf-mirror" "$(speed 'https://hf-mirror.com/Qwen/Qwen3-1.7B/resolve/main/config.json')" 1
 

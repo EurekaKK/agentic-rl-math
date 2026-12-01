@@ -48,7 +48,18 @@ configs/         实验配置
 - **单卡备选**：A100 80GB ¥8.0/时（智星云）、A800 80GB ¥8.20/时（共绩）；单张 48G 需 `param_offload`/`optimizer_offload`
 - **存储**：云主机数据盘；本地盘无冗余，checkpoint/结果要备份到共享存储或拉回本地；保存镜像一般只含系统盘。智星云云主机可扩数据盘并自动挂到 `/data`；没有独立数据盘时，根盘 196GB 够用，但 checkpoint 必须备份
 - **内存**：智星云最高只有 **16 核 / 48GB**（8核16G、8核24G、16核32G、16核48G），没有 64GB 档。verl 示例要 64GB 是因为它跑 8 卡、batch 512；单卡 1.7B 用 16核/48G，冒烟时看 RSS，必要时 batch 64→32、dataloader workers 8→2。8核/16G 只够推理、评测和小测试
-- **镜像**：优先 PyTorch 2.x + CUDA 12.4 镜像；裸 Ubuntu 要自己装 Python/torch/tmux/uv，且当前驱动 550 只对应 CUDA 12.4，不要直接装 cu128
+- **镜像**：优先用平台自带的 PyTorch 镜像，再按 **`nvidia-smi` 报的 CUDA 版本**选 torch：
+  - 驱动支持的 CUDA **≥ 13**（AutoDL 常见的 13.0 / 13.2 镜像都在这一类）→ `torch==2.11.0+cu130`。
+    这套组合已在 Colab 上全流程验证（训练 + 评测都跑通），阿里云镜像站有
+    `pytorch-wheels/cu130/torch-2.11.0+cu130-cp312-*`。
+  - 驱动只能到 **12.x**（例如智星云老实例的 550 驱动）→ `TORCH_VER=<对应版本> TORCH_CUDA=cu124`，
+    `scripts/cloud/setup.sh` 会拦下来并提示。
+  - **别装 cu132 的 torch**：没有验证过，且 vllm 0.24 是配 cu130 测的。
+- **Python**：verl 0.9.1 要求 **< 3.13**。镜像自带 3.13 时用 `uv venv --python 3.12` 建独立环境
+  （`setup_colab.sh` 已这么做）。
+- **上机第一件事**：`bash scripts/cloud/netcheck.sh`（3 分钟量化 PyPI / ModelScope / GitHub 速度，
+  达不到 5 MB/s 就先解决网络再开 GPU）。AutoDL 可先开**无卡模式**装环境，再切 GPU 实例。
+  GitHub 不通时用 `VERL_TGZ=/root/verl.tgz bash scripts/cloud/setup.sh`（本地下 3 MB 的 tarball 传上去）。
 - **预算**：墙钟 50 小时 = 100 卡时，约 ¥240–330（含存储），上限 ¥450；多卡效率按实际 step time 重算
 - **多卡注意**：4090 无 NVLink，FSDP/TP 走 PCIe；记录 `nvidia-smi topo -m`、NCCL 带宽、1 卡/2 卡 step time；FSDP 分片 checkpoint 评测前要合并成 HF 格式
 - **SSH 别名**：`zhixing-2x4090` / `gongji-2x4090`（创建实例后补 host/port）；当前检查实例是 `zhixing-a800`（A100 80G，15GB RAM，只做评测/小测试）
