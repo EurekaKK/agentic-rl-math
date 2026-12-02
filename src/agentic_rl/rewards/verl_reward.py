@@ -151,12 +151,24 @@ def compute_score(
         elif fam in ("big_mul", "easy"):
             selective_bonus = -selective_weight * penalty_ratio if has_tool_call else 0.0
 
+    # E-cost（2026-12-02）：让**调用本身带成本**，与家族无关。
+    #
+    # 为什么需要它：三档「按家族罚错」的惩罚（0.05 / 0.20 / 1.00）都没能让 easy 的调用率下降——
+    # 因为多调一次的代价是确定的小损失，少调一次的代价是可能的**大**损失（答错 −1.0），
+    # 只要调用能提高答对概率，全调就是最优解。改法是把「调用」变成有价格的商品：
+    #   score = ... − δ × 实际执行次数
+    # 这样模型要权衡的是「这次调用值不值 δ」，而不是「被不被罚」。
+    call_cost = _env_float("AGENTIC_RL_CALL_COST", "0.0")
+    n_calls = float(len(outcomes))
+    cost_penalty = -call_cost * n_calls if call_cost > 0 else 0.0
+
     return {
         "score": (
             REWARD_CORRECT_WEIGHT * float(result.correct)
             + REWARD_FORMAT_WEIGHT * fmt
             + tool_weight * tool_used
             + selective_bonus
+            + cost_penalty
         ),
         "acc": float(result.correct),
         "format": fmt,
@@ -166,4 +178,6 @@ def compute_score(
         "tool_successes": float(sum(outcomes)),
         "has_tool_call": float(has_tool_call),
         "selective_bonus": selective_bonus,
+        "call_cost": cost_penalty,
+        "n_calls": n_calls,
     }

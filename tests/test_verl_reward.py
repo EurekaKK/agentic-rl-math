@@ -196,3 +196,47 @@ def test_task_family_classification():
     assert _task_family("Add: 1 + 2 + 3 + 4 + 5 + 6") == "long_sum"
     assert _task_family("Compute 5^8 mod 123") == "mod_pow"
     assert _task_family("Let x_0 = 2, x_(k+1) = 3*x_k + 5") == "iterate"
+
+
+def test_call_cost_charges_each_execution(monkeypatch):
+    """E-cost：每次真实执行扣 δ，与家族无关（这是三档家族惩罚都失败后的新机制）。"""
+    from agentic_rl.rewards.verl_reward import compute_score
+
+    monkeypatch.setenv("AGENTIC_RL_CALL_COST", "0.3")
+    one = (
+        "Compute 5 x 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(35)\"}}</tool_call>"
+        " <observation>python exit_code=0</observation> \\boxed{35}"
+    )
+    r1 = compute_score(solution_str=one, ground_truth="35", data_source="gsm8k")
+    assert r1["n_calls"] == 1.0
+    assert r1["call_cost"] == pytest.approx(-0.3)
+
+    two = (
+        "Compute 5 x 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(5)\"}}</tool_call>"
+        " <observation>python exit_code=0</observation>"
+        " <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(35)\"}}</tool_call>"
+        " <observation>python exit_code=0</observation> \\boxed{35}"
+    )
+    r2 = compute_score(solution_str=two, ground_truth="35", data_source="gsm8k")
+    assert r2["n_calls"] == 2.0
+    assert r2["call_cost"] == pytest.approx(-0.6)
+
+    quiet = compute_score(solution_str="Compute 5 x 7. \\boxed{35}", ground_truth="35", data_source="gsm8k")
+    assert quiet["call_cost"] == 0.0
+    # 「调一次且答对」仍然高于「不调但答错」——收费不能把工具一刀切死
+    wrong_quiet = compute_score(solution_str="Compute 5 x 7. \\boxed{34}", ground_truth="35", data_source="gsm8k")
+    assert r1["score"] > wrong_quiet["score"]
+
+
+def test_call_cost_defaults_to_zero(monkeypatch):
+    """不设 AGENTIC_RL_CALL_COST 时行为完全不变（主实验口径不受影响）。"""
+    from agentic_rl.rewards.verl_reward import compute_score
+
+    monkeypatch.delenv("AGENTIC_RL_CALL_COST", raising=False)
+    text = (
+        "Compute 5 x 7. <tool_call>{\"name\":\"python\",\"arguments\":{\"code\":\"print(35)\"}}</tool_call>"
+        " <observation>python exit_code=0</observation> \\boxed{35}"
+    )
+    r = compute_score(solution_str=text, ground_truth="35", data_source="gsm8k")
+    assert r["call_cost"] == 0.0
+    assert r["score"] == pytest.approx(1.1)
