@@ -33,6 +33,28 @@ die() { echo "!! $*"; exit 1; }
 CUDA_VER=$(nvidia-smi | grep -oE "CUDA Version: [0-9]+\.[0-9]+" | head -1 | grep -oE "[0-9]+\.[0-9]+" || true)
 say "GPU: $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -1) | CUDA ${CUDA_VER:-?} | 内存 $(free -g | awk '/^Mem:/{print $2}') GB"
 
+# 显存自适应（照抄 notes/day31.md 在 L4 24G 上验证过的那组）：
+#   fp32 model_dtype + FSDP1 会让 1.7B 的副本占 6.88GB，再叠加 pin_memory offload 直接顶爆；
+#   换 fsdp2 + model_dtype=bf16 + offload_policy=true 后省 ~17GB 内存 / ~11GB 显存。
+VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
+if [ "${VRAM_MIB:-999999}" -lt 45000 ]; then
+  export FSDP_STRATEGY=${FSDP_STRATEGY:-fsdp2}
+  export ACTOR_MODEL_DTYPE=${ACTOR_MODEL_DTYPE:-bfloat16}
+  export REF_MODEL_DTYPE=${REF_MODEL_DTYPE:-bfloat16}
+  export OFFLOAD_POLICY=${OFFLOAD_POLICY:-true}
+  export REF_OFFLOAD=${REF_OFFLOAD:-true}
+  export ACTOR_OFFLOAD=${ACTOR_OFFLOAD:-false}
+  export ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.25}
+  export GRAD_CKPT=${GRAD_CKPT:-true}
+  say "显存 ${VRAM_MIB} MiB < 45GB → 启用 fsdp2 + bf16 + offload_policy + GPU_MEM=${ROLLOUT_GPU_MEM}"
+else
+  export FSDP_STRATEGY=${FSDP_STRATEGY:-fsdp2}
+  export ACTOR_MODEL_DTYPE=${ACTOR_MODEL_DTYPE:-bfloat16}
+  export REF_MODEL_DTYPE=${REF_MODEL_DTYPE:-bfloat16}
+  export ROLLOUT_GPU_MEM=${ROLLOUT_GPU_MEM:-0.45}
+  say "显存 ${VRAM_MIB} MiB ≥ 45GB → 不开 offload，GPU_MEM=${ROLLOUT_GPU_MEM}"
+fi
+
 # 混合训练集（musttool 30%，与 E7/E8/C 同一份构造）
 if [ ! -f "${DATA}/mix_train_tool.parquet" ]; then
   say "构建 mix_train_tool.parquet"
