@@ -1,3 +1,22 @@
+# 【已废弃】Colab 路径（2026-12-03 停用）
+
+> **结论：Colab 不再用于本项目。** MCP 配置、OAuth 凭据、所有 automation 都已删除。
+>
+> 停用原因（不是单次事故，是结构性的）：
+> 1. **实例寿命不可控**：API 创建的 runtime 实测 1–2 小时就被回收；浏览器实例闲置 ~90 分钟也回收。
+>    而这里的训练要 1.5–3 小时，**反复白跑**（E8 之后的 C 与 E-cost 一共废了 4 次）。
+> 2. **无法写 Google Drive**：API 实例没有前端，`drive.mount()` 抛 `AttributeError`；
+>    产物只能靠本地脚本拉回，而本地脚本又会被工具调用收尾信号杀掉。
+> 3. **认证链路脆弱**：Colab MCP 的 `tools/list` 免鉴权，导致 `pi mcp login` 永远误报
+>    "Already signed in"；一旦凭据被清空（`pi mcp logout` 之后登不回来），整条链路卡死 6 小时。
+>
+> 保留这些脚本是为了记录踩过的坑（`notes/day42.md`、`notes/day45.md`、`notes/colab-mcp.md`），
+> **不要再运行**。剩余实验改在按小时计费的 GPU 上做，见 `scripts/cloud/`。
+
+## 原 README 内容（历史）
+
+以下为停用前的说明，保留作参考。
+
 # 在 Colab 上跑（Day 31 起的备用算力）
 
 > 来源：Google AI Ultra 每月送的 **1000 CU**（100 CU ≈ \$9.99，1 CU ≈ ¥0.72）。

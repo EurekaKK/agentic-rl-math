@@ -61,6 +61,10 @@ configs/         实验配置
   达不到 5 MB/s 就先解决网络再开 GPU）。AutoDL 可先开**无卡模式**装环境，再切 GPU 实例。
   GitHub 不通时用 `VERL_TGZ=/root/verl.tgz bash scripts/cloud/setup.sh`（本地下 3 MB 的 tarball 传上去）。
 - **预算**：墙钟 50 小时 = 100 卡时，约 ¥240–330（含存储），上限 ¥450；多卡效率按实际 step time 重算
+- **Colab 已停用（2026-12-03）**：实例寿命 1–2 小时（API）或闲置 90 分钟（浏览器），而训练要 1.5–3 小时，
+  C 与 E-cost 一共白跑 4 次；API 实例写不了 Drive；Colab MCP 的登录还会因 `tools/list` 免鉴权而卡死。
+  MCP 配置、凭据、automation 全部删除，`scripts/colab/` 只作历史记录，**不要再用**。
+  **剩余实验一律在按小时计费的 GPU 上做**（`scripts/cloud/`），开机前先跑 `scripts/cloud/netcheck.sh`。
 - **多卡注意**：4090 无 NVLink，FSDP/TP 走 PCIe；记录 `nvidia-smi topo -m`、NCCL 带宽、1 卡/2 卡 step time；FSDP 分片 checkpoint 评测前要合并成 HF 格式
 - **SSH 别名**：`zhixing-2x4090` / `gongji-2x4090`（创建实例后补 host/port）；当前检查实例是 `zhixing-a800`（A100 80G，15GB RAM，只做评测/小测试）
 
