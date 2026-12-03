@@ -43,8 +43,10 @@ echo "== 基础工具 =="
 for cmd in curl git tmux aria2c ninja; do
   command -v "${cmd}" >/dev/null || {
     apt-get update -qq
+    # 不要在这里装 python3.12-venv/-dev：部分镜像的 apt 源里没有这两个包，
+    # 一装就整段失败（2026-12-03 在 vGPU-48G 上踩过）。python 交给下面「挑一个能用的」逻辑。
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-      curl git tmux aria2 ninja-build build-essential python3-pip python3.12-venv python3.12-dev
+      curl git tmux aria2 ninja-build build-essential || true
     break
   }
 done
@@ -95,9 +97,26 @@ TORCH_CUDA=${TORCH_CUDA:-cu130}
 VLLM_VER=${VLLM_VER:-0.24.0}
 TORCH_INDEX="https://mirrors.aliyun.com/pytorch-wheels/${TORCH_CUDA}/"
 
+# 挑一个可用的 Python（verl 0.9.1 要求 <3.13）。很多租来的镜像里 python 只在 conda 下、
+# 或者压根不在 PATH 里（AutoDL/vGPU 常见），所以显式找一圈，别假设 `python3` 存在。
+PICK_PY=""
+for cand in "${PYTHON:-}" /usr/bin/python3.12 /usr/bin/python3.11 /usr/bin/python3.10 \
+            /root/miniconda3/bin/python /opt/conda/bin/python "$(command -v python3 || true)"; do
+  [ -n "${cand}" ] && [ -x "${cand}" ] || continue
+  ver=$("${cand}" -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo "")
+  case "${ver}" in 3.10|3.11|3.12) PICK_PY="${cand}"; break;; esac
+done
+echo "选用的 Python: ${PICK_PY:-无}（$([ -n "${PICK_PY}" ] && "${PICK_PY}" -V 2>&1)）"
+
 if [ "${NEED_INSTALL}" = "1" ]; then
   if [ ! -x "${VENV}/bin/python" ]; then
-    python3 -m venv "${VENV}"
+    if [ -n "${PICK_PY}" ]; then
+      "${PICK_PY}" -m venv "${VENV}" || "$(dirname "${PICK_PY}")/python3" -m venv "${VENV}"
+    else
+      # 系统里没有任何可用的 3.10–3.12：装 uv，让它自己下 3.12
+      command -v uv >/dev/null || pip install -q -i "${INDEX:-https://mirrors.aliyun.com/pypi/simple/}" uv
+      uv venv --python 3.12 "${VENV}"
+    fi
   fi
   if ! command -v uv >/dev/null; then
     "${VENV}/bin/pip" install -q -i "${INDEX}" uv
@@ -105,8 +124,31 @@ if [ "${NEED_INSTALL}" = "1" ]; then
   fi
   UV="${VENV}/bin/uv"
 
-  "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
-    --find-links "${TORCH_INDEX}" "torch==${TORCH_VER}+${TORCH_CUDA}"
+  # torch 的 wheel 有 2.5GB，uv 直接下载在国内镜像上实测会在中途 transport error
+  # （2026-12-03 vGPU-48G：4.6 MB/s，重试 3 次仍失败）。先 aria2c 多线程+断点续传到本地，
+  # 再从文件装；aria2 没有就退回 uv。
+  TORCH_WHEEL="${TORCH_WHEEL_NAME:-torch-${TORCH_VER}%2B${TORCH_CUDA}-cp312-cp312-manylinux_2_28_x86_64.whl}"
+  TORCH_URL="${TORCH_INDEX}${TORCH_WHEEL}"
+  TORCH_FILE="${ROOT}/wheels/$(echo "${TORCH_WHEEL}" | sed 's/%2B/+/')"
+  mkdir -p "$(dirname "${TORCH_FILE}")"
+  WANT_BYTES=$(curl -sIL --max-time 60 "${TORCH_URL}" | tr -d '\r' | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}')
+  HAVE_BYTES=$( [ -f "${TORCH_FILE}" ] && stat -c %s "${TORCH_FILE}" || echo 0 )
+  if [ "${HAVE_BYTES}" != "${WANT_BYTES}" ] || [ "${WANT_BYTES}" -lt 100000000 ]; then
+    if command -v aria2c >/dev/null; then
+      echo "aria2c 下载 torch wheel（$(awk -v b="${WANT_BYTES}" 'BEGIN{printf "%.1f", b/1048576}') MB）"
+      aria2c -x 16 -s 16 -k 1M --continue=true --max-tries=0 --retry-wait=5 \
+        -d "$(dirname "${TORCH_FILE}")" -o "$(basename "${TORCH_FILE}")" "${TORCH_URL}" -q
+    fi
+  fi
+  HAVE_BYTES=$( [ -f "${TORCH_FILE}" ] && stat -c %s "${TORCH_FILE}" || echo 0 )
+  if [ "${HAVE_BYTES}" = "${WANT_BYTES}" ] && [ "${WANT_BYTES}" -gt 100000000 ]; then
+    echo "  本地 wheel 校验通过（${HAVE_BYTES} bytes），从文件安装"
+    "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" "${TORCH_FILE}"
+  else
+    echo "  !! 本地 wheel 不可用（have=${HAVE_BYTES} want=${WANT_BYTES}），退回 uv 直接下载"
+    "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
+      --find-links "${TORCH_INDEX}" "torch==${TORCH_VER}+${TORCH_CUDA}"
+  fi
   "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" \
     "vllm==${VLLM_VER}"
   "${UV}" pip install --python "${VENV}/bin/python" --index-url "${INDEX}" --no-deps \
