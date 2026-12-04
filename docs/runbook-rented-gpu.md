@@ -14,6 +14,34 @@
 **硬性要求**：内存 ≥32GB（48GB 最稳；低于 32GB 会在 ref logprob 阶段被 OOM killer 杀）、
 数据盘 ≥150GB、驱动支持 **CUDA 13**（`nvidia-smi` 右上角）、Python 3.10–3.12。
 
+## 0.5 开机流程（2026-12-04 实测后修正）
+
+**先开无卡模式装环境，再切 GPU 训练。** 网络下载占了上机时间的大头，放 GPU 上跑等于按 GPU 价买带宽。
+
+```bash
+# ① 无卡模式（CPU，约 ¥0.1/时）里一条命令把环境+数据全做完
+tmux new -d -s prep 'ROOT=/root/autodl-tmp bash scripts/cloud/prep_cpu.sh > /root/autodl-tmp/logs/prep.log 2>&1'
+#    等 /root/autodl-tmp/logs/PREP_DONE 出现：
+#    torch 2.11.0+cu130 + torchvision 0.26.0 + vllm 0.24 + verl 0.9.1 + 数据全就绪
+#    自检 6 个 import：torch / torchvision / vllm / transformers / verl.trainer.main_ppo / agentic_rl
+
+# ② 切 GPU 模式（容器重启，数据盘保留）→ **立刻在控制台设「定时关机 = 2 小时」**
+#    平台侧定时器是唯一可靠的兜底：本地长驻进程会被无声 SIGKILL（12-03 夜实测）
+
+# ③ 自检 GPU 可见，再起训练
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+/root/autodl-tmp/venv/bin/python -c "import torch;print(torch.__version__, torch.cuda.is_available())"
+tmux new -d -s auto 'ROOT=/root/autodl-tmp bash scripts/cloud/auto_ecost.sh > /root/autodl-tmp/logs/auto_runner.log 2>&1'
+```
+
+### 三个已知坑（脚本里已处理，手工操作时要记得）
+
+| 坑 | 症状 | 处理 |
+|---|---|---|
+| uv 把 torch 升级 | `import vllm` 直接崩 | 收尾 `pip install --no-deps --force-reinstall` 本地 torch wheel |
+| torchvision 版本不配 | `operator torchvision::nms does not exist` → transformers 崩 | torch 2.11 要 torchvision **0.26.0**（阿里云 cu130 没有，从 download.pytorch.org 取） |
+| rsync `--exclude data` | `ModuleNotFoundError: agentic_rl.data` | 用锚定写法 `--exclude=/data` |
+
 ## 1. 开机后 10 分钟（每次都做）
 
 ```bash

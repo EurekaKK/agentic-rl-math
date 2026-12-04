@@ -65,6 +65,25 @@ configs/         实验配置
   C 与 E-cost 一共白跑 4 次；API 实例写不了 Drive；Colab MCP 的登录还会因 `tools/list` 免鉴权而卡死。
   MCP 配置、凭据、automation 全部删除，`scripts/colab/` 只作历史记录，**不要再用**。
   **剩余实验一律在按小时计费的 GPU 上做**（`scripts/cloud/`），开机前先跑 `scripts/cloud/netcheck.sh`。
+
+### 租机（AutoDL，2026-12-04 起）
+
+- **先在无卡模式（¥0.1/时）把环境装完再切 GPU**：`scripts/cloud/prep_cpu.sh` 一次做完
+  venv + torch + torchvision + vllm + verl + 数据，自检 6 个 `import` 全过之后才切。
+  网络下载占了上机时间的大头，放 GPU 上跑等于按 GPU 价买带宽（12-03 夜就这么烧了 ¥26）。
+- **装依赖用 uv，但最后必须把 torch 钉回去**：uv 解析依赖会把 `torch` 升到最新（实测 2.15.0+cu132），
+  而 vllm 0.24 的二进制是对着 `torch==2.11.0` 编的，会直接崩。
+  收尾固定动作：`pip install --no-deps --force-reinstall <本地 torch-2.11.0+cu130 wheel>` + 逐个 import 验证。
+- **torchvision 必须和 torch 配对**：`torch 2.11 ↔ torchvision 0.26.0`（0.27 是配 2.12 的）。
+  版本不对时 transformers 会崩在 `operator torchvision::nms does not exist`。
+  阿里云 `pytorch-wheels/cu130/` 没有 0.26，从 `download.pytorch.org/whl/cu130/` 取。
+- **rsync 同步代码时排除数据要锚定**：`--exclude=/data`，写成 `--exclude data` 会连
+  `src/agentic_rl/data` 一起排除，随后报 `ModuleNotFoundError: agentic_rl.data`。
+- **SSH 用对了 key**：本机 `~/.ssh/config` 可能给 `*.seetacloud.com` 指定了别的身份，
+  统一写成 `ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -p <port> root@<host>`。
+- **关机兜底交给平台**：控制台「设置定时关机」是唯一可靠的（本地长驻进程会被无声 SIGKILL，
+  12-03 夜守卫在 01:22 消失且无任何日志：不是睡眠、不是重启、不是 jetsam、无崩溃报告）。
+  本地脚本（`scripts/cloud/click_poweroff.sh`）只做「尽力而为」：先点控制台按钮，失败再退回 SSH。
 - **多卡注意**：4090 无 NVLink，FSDP/TP 走 PCIe；记录 `nvidia-smi topo -m`、NCCL 带宽、1 卡/2 卡 step time；FSDP 分片 checkpoint 评测前要合并成 HF 格式
 - **SSH 别名**：`zhixing-2x4090` / `gongji-2x4090`（创建实例后补 host/port）；当前检查实例是 `zhixing-a800`（A100 80G，15GB RAM，只做评测/小测试）
 
