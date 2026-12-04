@@ -40,6 +40,18 @@ fi
 say "钉回 torch 2.11.0+cu130"
 "${V}/bin/pip" install -q --no-deps --force-reinstall "${WHEEL}" || { say "缺 wheel：${WHEEL}"; exit 1; }
 
+# 3.5) torchvision 必须配 torch：venv 用 --system-site-packages 会继承 conda 里为 torch 2.15
+# 编的 torchvision，import 时报 `operator torchvision::nms does not exist`，进而让 transformers 崩。
+# torch 2.11 ↔ torchvision 0.26.0（镜像站 cu130 目录里没有 0.26，得从 download.pytorch.org 取）。
+TV_WHEEL=torchvision-0.26.0+cu130-cp312-cp312-manylinux_2_28_x86_64.whl
+if ! "${V}/bin/python" -c "import torchvision" 2>/dev/null; then
+  say "装匹配的 torchvision 0.26.0"
+  ( cd "${ROOT}/wheels" && [ -f "${TV_WHEEL}" ] || curl -sSL -O --max-time 600 \
+      "https://download.pytorch.org/whl/cu130/torchvision-0.26.0%2Bcu130-cp312-cp312-manylinux_2_28_x86_64.whl" )
+  [ -f "${ROOT}/wheels/${TV_WHEEL}" ] || { say "torchvision wheel 没下下来"; exit 1; }
+  "${V}/bin/pip" install -q --no-deps --force-reinstall "${ROOT}/wheels/${TV_WHEEL}" || exit 1
+fi
+
 # 4) verl
 [ -d "${ROOT}/verl" ] || {
   mkdir -p "${ROOT}/verl_src"
@@ -62,7 +74,7 @@ fi
 
 # 6) 自检（无卡模式下只验 import，不验 cuda）
 say "自检 import"
-for mod in torch vllm transformers verl.trainer.main_ppo agentic_rl; do
+for mod in torch torchvision vllm transformers verl.trainer.main_ppo agentic_rl; do
   printf '  %-26s ' "${mod}"
   timeout 180 "${V}/bin/python" -c "import ${mod}" >>"${LOG}" 2>&1 && echo OK || { echo FAIL; say "!! ${mod} 导入失败"; exit 1; }
 done
