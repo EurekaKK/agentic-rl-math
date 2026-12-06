@@ -121,6 +121,7 @@ def compute_score(
     # 设为 1.0 即对称惩罚（不该调扣满 w），用来看过度调用能不能被压下去。
     selective_weight = _env_float("AGENTIC_RL_SELECTIVE_REWARD_WEIGHT", "0.0")
     penalty_ratio = _env_float("AGENTIC_RL_SELECTIVE_PENALTY_RATIO", "0.25")
+    call_cost = _env_float("AGENTIC_RL_CALL_COST", "0.0")
     global _DEBUG_PRINTED
     if not _DEBUG_PRINTED and os.environ.get("AGENTIC_RL_REWARD_DEBUG") == "1":
         _DEBUG_PRINTED = True
@@ -131,8 +132,9 @@ def compute_score(
             with open(_dbg_path, "a", encoding="utf-8") as fh:
                 fh.write(
                     f"pid={os.getpid()} tool_w={tool_weight} selective_w={selective_weight} "
-                f"penalty_ratio={penalty_ratio} "
-                    f"raw={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r}\n"
+                    f"penalty_ratio={penalty_ratio} call_cost={call_cost} "
+                    f"raw_sel={os.environ.get('AGENTIC_RL_SELECTIVE_REWARD_WEIGHT')!r} "
+                    f"raw_cost={os.environ.get('AGENTIC_RL_CALL_COST')!r}\n"
                 )
         except OSError:
             pass
@@ -158,7 +160,6 @@ def compute_score(
     # 只要调用能提高答对概率，全调就是最优解。改法是把「调用」变成有价格的商品：
     #   score = ... − δ × 实际执行次数
     # 这样模型要权衡的是「这次调用值不值 δ」，而不是「被不被罚」。
-    call_cost = _env_float("AGENTIC_RL_CALL_COST", "0.0")
     n_calls = float(len(outcomes))
     cost_penalty = -call_cost * n_calls if call_cost > 0 else 0.0
 
