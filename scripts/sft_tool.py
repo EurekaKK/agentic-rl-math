@@ -193,6 +193,7 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--epochs", type=float, default=2.0)
+    parser.add_argument("--max-steps", type=int, default=0, help=">0 时提前截断最大优化步数（用于快速探针验证）")
     parser.add_argument("--lr", type=float, default=5e-5)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--grad-accum", type=int, default=4)
@@ -212,6 +213,12 @@ def main() -> int:
         action="store_true",
         help="渲染时开 thinking。默认关（和 eval_react.py / verl 的 enable_thinking=false 一致）",
     )
+    parser.add_argument(
+        "--fp32-master",
+        action="store_true",
+        help="模型以 fp32 加载并用 bf16 autocast 前向，避免纯 bf16 参数在 AdamW 小步长下被 ULP 舍入归零"
+             "（48G 卡上 1.7B 约占 26G，可安全开启；默认保持纯 bf16 兼容 24G L4）",
+    )
     args = parser.parse_args()
 
     random.seed(0)
@@ -230,12 +237,14 @@ def main() -> int:
         print("没有可用样本", file=sys.stderr)
         return 1
 
+    model_dtype = torch.float32 if args.fp32_master else torch.bfloat16
     model = AutoModelForCausalLM.from_pretrained(
         args.model,
-        torch_dtype=torch.bfloat16,
+        torch_dtype=model_dtype,
         attn_implementation="sdpa",
         trust_remote_code=True,
     )
+    print(f"加载模型 dtype={model_dtype} fp32_master={args.fp32_master}", flush=True)
     model.gradient_checkpointing_enable()
     model.train()
 
@@ -247,6 +256,8 @@ def main() -> int:
     )
     steps_per_epoch = math.ceil(len(loader) / args.grad_accum)
     total_steps = max(int(steps_per_epoch * args.epochs), 1)
+    if args.max_steps > 0:
+        total_steps = min(total_steps, args.max_steps)
     warmup = max(int(total_steps * args.warmup_ratio), 1)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.0)
@@ -270,9 +281,10 @@ def main() -> int:
     for epoch in range(math.ceil(args.epochs)):
         for batch in loader:
             batch = {k: v.to(device) for k, v in batch.items()}
-            loss = masked_lm_loss(
-                model, batch["input_ids"], batch["attention_mask"], batch["labels"]
-            ) / args.grad_accum
+            with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=args.fp32_master):
+                loss = masked_lm_loss(
+                    model, batch["input_ids"], batch["attention_mask"], batch["labels"]
+                ) / args.grad_accum
             loss.backward()
             # 打印要还原成「每个 micro-batch 的真实 loss」：loss 已经除过 grad_accum，
             # 之前直接 running/log_every 会让日志少一个 accum 因子（2026-11-30：
@@ -299,6 +311,9 @@ def main() -> int:
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if args.fp32_master:
+        # 存盘仍转回 bf16（3.3 GB），与 vLLM / verl 权重口径一致
+        model.to(torch.bfloat16)
     model.save_pretrained(out_dir, safe_serialization=True)
     tokenizer.save_pretrained(out_dir)
     print(f"已保存到 {out_dir}（{step} 步）", flush=True)

@@ -24,6 +24,7 @@ MICRO_BS=${MICRO_BS:-1}
 DL_WORKERS=${DL_WORKERS:-0}
 LR=${LR:-1e-6}
 KL_COEF=${KL_COEF:-0.01}
+ENTROPY_COEFF=${ENTROPY_COEFF:-0.0}
 TOOL_REWARD_WEIGHT=${TOOL_REWARD_WEIGHT:-0.0}
 SELECTIVE_REWARD_WEIGHT=${SELECTIVE_REWARD_WEIGHT:-0.0}
 # E8（2026-11-26）：不该调却调了的惩罚比例。0.25 = 旧口径（w/4），1.0 = 对称惩罚。
@@ -89,6 +90,9 @@ export RAY_memory_monitor_refresh_ms=${RAY_memory_monitor_refresh_ms:-0}
 # （2026-11-15 在 2×5090 上实测）。让 Ray 不要改这个变量，actor 就能看到全部卡、
 # local_rank 直接对物理卡号。
 export RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES=1
+# transformers 5.x 默认开启 hub kernels，国内 hf-mirror 验签失败或卸载 kernels 后会报 ValueError
+export USE_HUB_KERNELS=${USE_HUB_KERNELS:-0}
+VERL_DIST_BACKEND=${VERL_DIST_BACKEND:-}
 
 # 多卡要用 torchrun 起（FSDP 分片靠 RANK/WORLD_SIZE）；单卡直接 python -m。
 if [ "${NGPU}" -gt 1 ]; then
@@ -108,6 +112,8 @@ fi
   "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_SELECTIVE_PENALTY_RATIO=\"${SELECTIVE_PENALTY_RATIO}\"" \
   "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_CALL_COST=\"${CALL_COST}\"" \
   "++ray_kwargs.ray_init.runtime_env.env_vars.AGENTIC_RL_REWARD_DEBUG=\"${REWARD_DEBUG}\"" \
+  "++ray_kwargs.ray_init.runtime_env.env_vars.USE_HUB_KERNELS=\"${USE_HUB_KERNELS}\"" \
+  ${VERL_DIST_BACKEND:+"++ray_kwargs.ray_init.runtime_env.env_vars.VERL_DIST_BACKEND=\"${VERL_DIST_BACKEND}\""} \
   ++ray_kwargs.ray_init.object_store_memory=2000000000 \
   algorithm.adv_estimator=grpo \
   algorithm.norm_adv_by_std_in_grpo=true \
@@ -143,7 +149,7 @@ fi
   actor_rollout_ref.actor.kl_loss_coef="${KL_COEF}" \
   actor_rollout_ref.actor.kl_loss_type=low_var_kl \
   actor_rollout_ref.actor.loss_agg_mode=token-mean \
-  actor_rollout_ref.actor.entropy_coeff=0.0 \
+  actor_rollout_ref.actor.entropy_coeff="${ENTROPY_COEFF}" \
   actor_rollout_ref.actor.use_dynamic_bsz=true \
   actor_rollout_ref.actor.ppo_max_token_len_per_gpu="${PPO_MAX_TOKEN_LEN}" \
   actor_rollout_ref.actor.use_torch_compile=false \

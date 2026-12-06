@@ -23,7 +23,23 @@ from agentic_rl.data.math_datasets import (
     load_math,
     write_parquet,
 )
-from agentic_rl.prompts import REACT_TOOL_SYSTEM_PROMPT
+from agentic_rl.prompts import REACT_TOOL_SYSTEM_PROMPT, TOOL_PROMPT_VARIANTS
+
+
+def resolve_tool_system_prompt(prompt_variant: str = "default") -> str:
+    """按变体名取工具版 system prompt（与评测侧共用单一来源）。"""
+    if prompt_variant not in TOOL_PROMPT_VARIANTS:
+        raise ValueError(
+            f"未知 prompt_variant={prompt_variant!r}，可选：{sorted(TOOL_PROMPT_VARIANTS)}"
+        )
+    return TOOL_PROMPT_VARIANTS[prompt_variant]
+
+
+def tool_parquet_name(dataset: str, split: str = "train", prompt_variant: str = "default") -> str:
+    """default 保持旧文件名 ``{dataset}_{split}_tool.parquet``，其余变体附后缀。"""
+    if prompt_variant == "default":
+        return f"{dataset}_{split}_tool.parquet"
+    return f"{dataset}_{split}_tool_{prompt_variant}.parquet"
 
 
 def default_tools_kwargs() -> dict[str, Any]:
@@ -45,6 +61,7 @@ def build_tool_records(
     *,
     split: str = "train",
     tools_kwargs: dict[str, Any] | None = None,
+    prompt_variant: str = "default",
 ) -> list[dict[str, Any]]:
     """在 CoT 版样本的基础上换成工具版 prompt 和 ``tools_kwargs``。"""
     # 按题面给 task_family：选择性调用奖励（2026-11-24）需要知道这题该不该调工具。
@@ -63,11 +80,12 @@ def build_tool_records(
             return "big_mul"
         return "unknown"
 
+    system_prompt = resolve_tool_system_prompt(prompt_variant)
     records = build_records(
         rows,
         dataset,
         split=split,
-        system_prompt=REACT_TOOL_SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         extra_extra_info={
             "need_tools_kwargs": True,
             "tools_kwargs": tools_kwargs or default_tools_kwargs(),
@@ -89,18 +107,22 @@ def to_tool_parquet(
     seed: int = 42,
     tools_kwargs: dict[str, Any] | None = None,
     from_cot: str | Path | None = None,
+    prompt_variant: str = "default",
 ) -> Path:
-    """加载 + 转换 + 落盘，文件名 ``{dataset}_{split}_tool.parquet``。
+    """加载 + 转换 + 落盘，默认文件名 ``{dataset}_{split}_tool.parquet``。
 
     ``from_cot`` 给了且文件存在时，直接拿 Day 23 已经生成好的 CoT 版 parquet 改造，
     不碰网络：云上重跑时数据集下载经常断（``http.client.IncompleteRead``），而
     CoT 包在盘上、内容完全等价。
     """
+    resolve_tool_system_prompt(prompt_variant)
+    dst = Path(out_dir) / tool_parquet_name(dataset, split, prompt_variant)
     if from_cot is not None and Path(from_cot).exists():
         return rewrite_cot_parquet(
             Path(from_cot),
-            Path(out_dir) / f"{dataset}_{split}_tool.parquet",
+            dst,
             tools_kwargs=tools_kwargs,
+            prompt_variant=prompt_variant,
         )
 
     if dataset == "gsm8k":
@@ -110,10 +132,16 @@ def to_tool_parquet(
     else:
         raise ValueError(f"未知数据集 {dataset}，只支持 {sorted(DATA_SOURCES)}")
 
-    records = build_tool_records(rows, dataset, split=split, tools_kwargs=tools_kwargs)
+    records = build_tool_records(
+        rows,
+        dataset,
+        split=split,
+        tools_kwargs=tools_kwargs,
+        prompt_variant=prompt_variant,
+    )
     if limit is not None:
         records = records[:limit]
-    return write_parquet(records, Path(out_dir) / f"{dataset}_{split}_tool.parquet")
+    return write_parquet(records, dst)
 
 
 def rewrite_cot_parquet(
@@ -121,6 +149,7 @@ def rewrite_cot_parquet(
     dst: str | Path,
     *,
     tools_kwargs: dict[str, Any] | None = None,
+    prompt_variant: str = "default",
 ) -> Path:
     """把 CoT 版 parquet 改造成工具版：只换 system prompt、补 ``tools_kwargs``。
 
@@ -128,12 +157,13 @@ def rewrite_cot_parquet(
     """
     import pyarrow.parquet as pq
 
+    system_prompt = resolve_tool_system_prompt(prompt_variant)
     records: list[dict[str, Any]] = []
     for row in pq.read_table(Path(src)).to_pylist():
         prompt = [dict(message) for message in row["prompt"]]
         if not prompt or prompt[0].get("role") != "system":
             raise ValueError(f"{src}: 第一条消息不是 system，格式不对")
-        prompt[0] = {"role": "system", "content": REACT_TOOL_SYSTEM_PROMPT}
+        prompt[0] = {"role": "system", "content": system_prompt}
         extra_info = dict(row["extra_info"])
         extra_info["need_tools_kwargs"] = True
         extra_info["tools_kwargs"] = tools_kwargs or default_tools_kwargs()

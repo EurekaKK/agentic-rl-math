@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agentic_rl.data.math_datasets import DATA_SOURCES  # noqa: E402
 from agentic_rl.data.tool_datasets import to_tool_parquet  # noqa: E402
+from agentic_rl.prompts import TOOL_PROMPT_VARIANTS  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -31,6 +32,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--split", default="train")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--prompt-variant",
+        default="default",
+        choices=sorted(TOOL_PROMPT_VARIANTS),
+        help="工具版 system prompt 变体（default / cot_first 等），训练评测保持一致",
+    )
     return parser.parse_args()
 
 
@@ -48,6 +55,7 @@ def main() -> int:
             limit=args.limit if name == "math" else None,
             seed=args.seed,
             from_cot=out_dir / f"{name}_{args.split}.parquet",
+            prompt_variant=args.prompt_variant,
         )
         print(f"{name}: {path} ({path.stat().st_size / 2**20:.2f} MB)")
     return 0

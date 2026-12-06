@@ -82,3 +82,25 @@ def test_rewrite_cot_parquet_avoids_network(tmp_path):
     # index 与 ground_truth 必须原样保留（GRPO 用它分组、reward 用它判分）
     assert [row["extra_info"]["index"] for row in rows] == [0, 1]
     assert rows[0]["reward_model"]["ground_truth"] == "72"
+
+
+def test_prompt_variant_cot_first_records_and_parquet(tmp_path):
+    """cot_first 变体应复用 TOOL_PROMPT_VARIANTS 并输出带后缀的 parquet。"""
+    import pytest
+
+    from agentic_rl.data.math_datasets import build_records
+    from agentic_rl.prompts import TOOL_PROMPT_VARIANTS
+
+    records = build_tool_records(ROWS, "gsm8k", prompt_variant="cot_first")
+    assert records[0]["prompt"][0]["content"] == TOOL_PROMPT_VARIANTS["cot_first"]
+
+    src = tmp_path / "gsm8k_train.parquet"
+    write_parquet(build_records(ROWS, "gsm8k"), src)
+    out = to_tool_parquet("gsm8k", tmp_path, from_cot=src, prompt_variant="cot_first")
+    assert out.name == "gsm8k_train_tool_cot_first.parquet"
+    rows = pq.read_table(out).to_pylist()
+    assert rows[0]["prompt"][0]["content"] == TOOL_PROMPT_VARIANTS["cot_first"]
+    assert [row["extra_info"]["index"] for row in rows] == [0, 1]
+
+    with pytest.raises(ValueError, match="prompt_variant"):
+        build_tool_records(ROWS, "gsm8k", prompt_variant="no_such_variant")
