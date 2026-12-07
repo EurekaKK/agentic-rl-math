@@ -1,14 +1,15 @@
 # 简历条目（STAR 版）与面试口径
 
-配套：[README](../README.md)｜核心证据：[notes/day34.md](../notes/day34.md)、[notes/day41.md](../notes/day41.md)、[notes/day43.md](../notes/day43.md)、[notes/day47.md](../notes/day47.md)、[notes/day48.md](../notes/day48.md)
+配套：[README](../README.md)｜核心证据：[notes/day34.md](../notes/day34.md)、[notes/day41.md](../notes/day41.md)、[notes/day43.md](../notes/day43.md)、[notes/day47.md](../notes/day47.md)、[notes/day48.md](../notes/day48.md)、[notes/day50_mopd.md](../notes/day50_mopd.md)
 
 ## 一、简历精炼版（可直接贴简历）
 
-**Agentic RL：面向数学推理的自适应工具调用强化学习**（个人项目｜Qwen3-1.7B/4B，verl + GRPO + vLLM，单卡 24G/48G）
+**Agentic RL：面向数学推理的自适应工具调用强化学习与在策略蒸馏**（个人项目｜Qwen3-1.7B/4B，verl + GRPO + vLLM + 纯 PyTorch MOPD，单卡 24G/48G）
 
 - **问题拆解与基准构建**：针对 1.7B 模型挂 ReAct 工具后 GSM8K 从 78.2% 骤降至 46.7% 的退化，用同权重 2×2 干预将工具接口税拆解为 schema（−4.4）与提示词（−4.4）两个独立来源，并用 **Qwen3-4B 对照证实放大 2.4 倍后接口税缩半（−12.0 → −5.6）但仍未消失**；另建 200 题算术密集集 `musttool` 界定工具正收益边界（base +25.5 点），并暴露纯准确率 RL 过度抑制工具（崩回 54.5%）。
 - **算法诊断与成本感知 RL（E-cost）**：针对按家族惩罚翻 20 倍仍无法压低过度调用的问题，设计 GRPO 零方差探针实证 `T=0.7, top_p=0.8` 导致 `easy` 家族 100% 组内零方差死锁（混合组 0%）；解锁至 `T=1.0, top_p=1.0`（混合组→90%）并改为与题型解耦的按次成本 `−δ×n`，打出帕累托支配曲线：**调用成本降 49%–69%**，同口径 GSM8K/MATH-500 升至 **73.2%（+26.5）/ 57.2%（+17.8，报错砍半）**，同时 `musttool` 守住 **97%–99.5%**；换 `cot_first` 形态原生训 50 步（`δ=0.05`）进一步将无冷启动纯工具 RL 推至 **77.9%（0 错，打平纯 CoT）/ 60.4%（+8.2）** 并首次将 `easy` 过度调用压至 **0%**。
-- **底层框架与工程优化**：搭建沙箱执行（RLIMIT + 进程组清理）与多轮 `response_mask=0`（工具观察段不进 loss 但留 attention 上下文，实测验证梯度）；用 FSDP2 + bf16 省 ~17 GB 内存 / ~11 GB 显存跑通单卡 24G 4 轮 rollout；`use_dynamic_bsz` 使 ref 前向提速 **16.7×**（317s→19s）；源码级排查 verl 0.9.1 `reward-loop` 配置静默回退、vGPU NCCL PFN SIGSEGV（单卡 `gloo` 绕通）等底层问题。
+- **双教师在策略蒸馏（MOPD）融合双盆地**：针对混合 RL 跨任务干扰（双盆地互斥）及外部老师离线 SFT 分布偏移（`--fp32-master` 仍 0/5），借鉴 MiniMax M4 范式从零手写纯 PyTorch **跨 Prompt 双教师 MOPD**（学生 `cot_first` 真实多轮沙箱 rollout + 跨 Prompt 逐 token 对齐 + `response_mask=0` 屏蔽工具回包 + 分块全词表 Generalized JSD）。单卡 4090 仅 **40 步 / 18 分钟**即融合两专家，达成 **`musttool` 100.0%（200/200 理论满分，`easy` 0% 调用、`big_mul` 零路由泛化 100%）**，全维度支配 `ecost_d05` 并以 **77.0% 三榜综合均分**居全项目第一。
+- **底层框架与工程优化**：搭建沙箱执行（RLIMIT + 进程组清理）与多轮 `response_mask=0`（实测验证 `logits.grad==0, embedding.grad>0`）；用 FSDP2 + bf16 省 ~17 GB 内存 / ~11 GB 显存跑通单卡 24G 4 轮 rollout；`use_dynamic_bsz` 使 ref 前向提速 **16.7×**（317s→19s）；源码级排查 verl 0.9.1 `reward-loop` 配置静默回退、vGPU NCCL PFN SIGSEGV（单卡 `gloo` 绕通）等底层问题。
 
 ---
 
@@ -26,11 +27,13 @@
 3. **两层科学诊断**：
    - *接口税归因*：同权重做四组单变量干预（拿掉工具 / 改 prompt / 去 schema / 2×2 补齐），把损耗拆成 schema（−4.4）和提示词文字（−4.4）；同步建立同机方差底（stdev 0.39）并修正 1024 vs 2048 截断口径偏差。
    - *任务边界与选择性困境*：自建 6 家族 `musttool` 基准，发现纯 0/1 RL 把调用率压到 0.01（崩回 54.5%）；修掉 verl 0.9.1 `reward-loop` 静默回退到默认判分的配置陷阱（import 探针实证必须用 `reward.custom_reward_function.path`），跑出三档家族惩罚（0.05/0.20/1.00）治好崩塌（99.5%）却发现 `easy` 依然 100% 调用。
-4. **破解 GRPO 零方差死锁 + E-cost 帕累托优化**：写 2 分钟探针实证旧采样 `T=0.7, top_p=0.8` 截断了低概率 no-call 分支，导致 `easy` 组内 100% 全调死锁（`std(r)=0`，选择性梯度为 0）；放开到 `T=1.0, top_p=1.0` 将有效混合组从 0% 拉到 90%，同时去掉启发式 `task_family` 正则，改用通用按次成本 `score = 1.0×答对 + 0.1×格式 − δ×执行次数`，并在 `default` 和 `cot_first` 两种初始策略吸引子上对比验证。
+4. **破解 GRPO 零方差死锁 + E-cost 帕累托优化**：写 30 秒探针实证旧采样 `T=0.7, top_p=0.8` 截断了低概率 no-call 分支，导致 `easy` 组内 100% 全调死锁（`std(r)=0`，选择性梯度为 0）；放开到 `T=1.0, top_p=1.0` 将有效混合组从 0% 拉到 90%，同时去掉启发式 `task_family` 正则，改用通用按次成本 `score = 1.0×答对 + 0.1×格式 − δ×执行次数`，并在 `default` 和 `cot_first` 两种初始策略吸引子上对比验证。
+5. **从零手写双教师在策略蒸馏（MOPD）融合双盆地**：针对双盆地互斥与离线 SFT 失败，借鉴 MiniMax M4「先专家 RL、再多教师在策略蒸馏」范式，纯 PyTorch 实现跨 Prompt 双教师 MOPD（50/50 均衡 batch、学生 `cot_first` 真实多轮沙箱 rollout、跨 Prompt 逐 token 对齐、`response_mask=0`、分块 151K 全词表 Generalized JSD，零 `verl` 依赖，9 项单测验证）。
 
 **R（结果）**
 - **帕累托支配（`default` 同口径，tok2048）**：`E8 (δ=0) → d03 (δ=0.3) → d05 (δ=0.5)` 将 GSM8K/MATH 工具调用压降 **69% / 49%**（0.81→0.25、0.96→0.49），准确率反而升至 **73.2% / 57.2%**（相对 base ReAct **+26.5 / +17.8**，MATH 报错砍半 39→18，调 1 次子集 64.4% 显著高于 0 调用 55.0%），且 `musttool` 守住 **97.0%–99.5%**。
 - **`cot_first` 原生工具 RL（无 SFT 冷启动）**：50 步（`δ=0.05`）推至 **GSM8K 77.9%（0 错，打平纯 CoT 78.2%）/ MATH-500 60.4%（+8.2，1 调用子集 61.2%≈0 调用 61.4%）**，并首次将 `easy` 压到 **0.0% 调用 / 100% 正确**；`δ=0.20 → 0.05` 两点结果双重坐实初始策略吸引子主导收敛盆地。
+- **双教师 MOPD 终极融合（40 步 / 18 min / <¥1）**：统一 `cot_first` 接口下达成 **`musttool` 200/200 = 100.0%（`easy` 0.0% 调用、5 个难题家族 100% 精确 1 调用，含未路由给 `T_tool` 的 `big_mul` 零路由泛化 100%）**，GSM8K **73.5%** (`calls=0.09`)、MATH-500 **57.6%** (`calls=0.07`, 仅 3 错)，全面帕累托支配 `ecost_d05` 并以 **77.0% 三榜综合均分**拿下全项目第一。
 - **跨规模与冷启动对照**：`Qwen3-4B` MATH-500 实测纯 CoT **73.0%** vs `cot_first` **67.4%**（接口税 **−5.6**，对比 1.7B 的 −12.0 缩半但未消失）；On-policy `S3-onpolicy` 13 分钟拉到 78.6% / 63.2%（再 RL 仅 −0.4/+1.6，熵 0.044）；外部老师 `S3-teacher` 在纯 `bf16` 及 `--fp32-master` 探针（60 步 0/5）下均未学会发 `<tool_call>`。
 
 ---
@@ -57,6 +60,9 @@
 
 **Q7：外部老师合成轨迹 SFT 为什么三次失败？你怎么排除训练器或 bf16 精度 bug？**
 我们做了四层排除：先修掉 3 个真 bug（loss 日志少乘 `grad_accum`、Qwen3 中间调用轮缺失 think 块、探针误定位到 system 段），再验证自定义 loss 与 HF 数值逐位一致、梯度 100% 覆盖且 `<tool_call>` 40/40 在监督集内，最后在 48G 卡上开 `--fp32-master` 跑 60 步探针——loss 确实加速降到 2.92，但 step 20/40/60 探针仍是 0/5，彻底排除了 `bf16` 精度下溢假说，定位为 off-policy 外部老师分布偏移与首 token 决策竞争。
+
+**Q8：你的双教师 MOPD 是怎么解决“双盆地分裂”和“离线 SFT 失败”的？为什么只要 40 步就见效？**
+核心有两点：① **On-Policy + 全词表稠密监督**：学生全程用统一的 `cot_first` 接口自己跑真实 Python 沙箱 rollout（轨迹 100% 落在学生自身分布上，彻底消除离线 SFT 分布偏移），再按题型路由给对应的冻结专家教师算分块全词表 Generalized JSD（信息量比稀疏 0/1 终局奖励高一个量级，第 1 步就把 `tool` 调用率从 0.38 拉到 1.00）；② **跨 Prompt 逐 token 对齐**：`T_tool` 评估同一段学生 `response_ids` 时挂自己擅长的 `default` prompt，两边分别从 `resp_start - 1` 切出预测区间对齐且共享 `response_mask=0` 屏蔽工具回包。最终仅 18 分钟就在 `musttool` 打出 200/200 理论满分（连未路由的 `big_mul` 也泛化到 100%）且三榜均分 77.0% 全项目第一。
 
 ---
 
