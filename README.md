@@ -1,5 +1,7 @@
 # Agentic RL：给 1.7B 数学小模型做工具调用强化学习
 
+> **开源权重**：[`XinkangKK/Qwen3-1.7B-Math-Tool-MOPD`](https://huggingface.co/XinkangKK/Qwen3-1.7B-Math-Tool-MOPD)（HuggingFace，兼容 `transformers 4.51+` / `5.x` / `vLLM`）
+
 用 GRPO + 双教师在策略蒸馏（MOPD）在 Qwen3-1.7B 上训练"自适应调用 Python 工具"的数学推理模型：把**工具接口的收益/成本拆开量化**，用**零方差死锁诊断 + 无家族标签的按次成本（E-cost）**打出准确率-调用成本帕累托前沿，最终借鉴 MiniMax M4 范式通过**40 步跨 Prompt 双教师 MOPD（18 分钟）**融合双盆地，达成 **`musttool` 100.0%（`easy` 0% 调用）+ 三榜综合均分 77.0% 全项目第一**。
 单卡 24 GB L4 / AutoDL 48G 跑训练，verl 0.9.1 + vLLM + 纯 PyTorch MOPD。
 
