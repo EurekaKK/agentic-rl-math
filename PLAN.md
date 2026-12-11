@@ -167,15 +167,20 @@ DAPO 精读记录（四招 → 本项目映射 → 三条核对清单 → 面试
 
 - [x] **零 `verl` 依赖纯 PyTorch 双教师 MOPD 实现 + 9 项单测**：`src/agentic_rl/distill/mopd.py`、`scripts/train_mopd.py`、`scripts/eval_react_hf.py`、`scripts/cloud/run_mopd.sh`、`tests/test_mopd.py`（双专家按题型路由 + 跨 Prompt 逐 token 严格对齐 + 分块全词表 Generalized JSD + `response_mask=0` 屏蔽工具回包 + 本地 0.5B 2 步真跑沙箱冒烟通过）
 - [x] **40 步双教师融合（`ecost_d05` + `cotfirst_d005` → `mopd_qwen3_1_7b`，`cot_first` 统一接口）**：第 25–40 步连续 16 步 `tool` 池 `calls=1.00, acc=100%` 满贯、`easy` 探针 `0/5`；全量三格评测 **`musttool` 200/200 = 100.0%（`easy` 0.0% 调用 / 100% 正确，5 个难题家族 100% 精准 1 调用含未路由的 `big_mul` 零路由泛化 100%）/ GSM8K 73.5% (`calls=0.09`) / MATH-500 57.6% (`calls=0.07`, 3 错)**，全面帕累托支配 `ecost_d05` 并以 **77.0% 三榜综合均分**登顶全项目第一
+- [x] **开源发布与双向互链（2026-12-07）**：修复 `transformers 5.x → 4.x` tokenizer 兼容性并本地加载自检通过；模型权重上线 HuggingFace [`XinkangKK/Qwen3-1.7B-Math-Tool-MOPD`](https://huggingface.co/XinkangKK/Qwen3-1.7B-Math-Tool-MOPD)，代码仓上线 GitHub [`EurekaKK/agentic-rl-math`](https://github.com/EurekaKK/agentic-rl-math)，完成 Model Card / README / 简历双链。
 
-## 阶段 4：包装与面试准备（Day 38–45）
+## 阶段 4：前沿精读、八股整合与模拟面试（Day 38–45）
 
-- [x] **Day 38（提前完成 2026-11-20）**：`README.md` —— 五组结果 + 诊断阶梯（6 行）+ 2×2 归因表 + 同题配对 + 口径警告 + 训练配置 + 工程细节表 + 诚实失败清单 + 复现命令 + Limitations。所有数字与 `results/` 盘上数据逐一核对通过（11/11）。简历条目见 `docs/resume-star.md`（含 5 个追问口径 + 别写进简历的清单）。
-- [x] **Day 39**：写简历项目描述（STAR 格式，带具体数字）——已同步全部封板实验（帕累托前沿 + `cot_first` 77.9%/60.4% + 4B 跨规模），见 `docs/resume-star.md`。
-- [x] **Day 40**：准备「项目被深挖」的 20 个问题和回答（覆盖定位/GRPO 算法/多轮与 SFT/verl 与底层工程/边界与 Future Work 五大模块），见 `docs/interview-qa20.md`。
-- [ ] **Day 41–43**：八股复习，每天一组：Attention 和复杂度、RoPE、KV Cache、MQA/GQA、Flash Attention；LoRA、量化；PPO/DPO/GRPO。
-- [ ] **Day 44**：模拟面试：限时 10 分钟讲清楚项目，再回答自己准备的深挖问题。
-- [ ] **Day 45**：复盘，决定春招前还要补什么（从下面的选做里挑）。
+- [x] **Day 38（提前完成 2026-11-20，2026-12-07 终极更新）**：`README.md` —— 全套实验对比表 + 诊断阶梯 + 2×2 归因表 + E-cost 帕累托前沿 + 4B 跨规模 + MOPD 终极融合 + 4 张结果图 + 开源双链。
+- [x] **Day 39**：简历项目描述（STAR 格式，带具体数字与开源双链），见 `docs/resume-star.md`。
+- [x] **Day 40**：准备「项目被深挖」的 20 个问题和回答（覆盖定位/GRPO/多轮与 MOPD/verl 与 FSDP2 工程/边界与 Future Work），见 `docs/interview-qa20.md`。
+- [x] **MiniMax M4 精读 × 项目 × 八股（4 天全通关，2026-12-08 ~ 12-12）**：
+  - [x] **M4-Day 1（架构与 KV 显存墙，2026-12-08）**：超稀疏 MoE（2.74T/66B、前 4 Dense + 后 64 MoE、384 选 4 + 1 Shared、无辅助损失负载均衡）+ **MSA2 块稀疏注意力**（128Q 共享 1KV、Lookahead Index）+ **MFlashKV** SSD 异步卸载；同步吃透 **MHA/GQA/MQA/MLA、RoPE、FlashAttention、KV Cache 显存账**，对照 Day 5–9 手写代码与 24G 卡 KV OOM。笔记与面试定稿见 `notes/m4_day1.md`。
+  - [x] **M4-Day 2（后训练 RL 算法谱系，2026-12-09）**：大规模 Agentic RL（占预训练 20%+ 算力）与 **CISPO**（截断重要性采样权重而非 token 梯度，保护 `<tool_call>`/`Wait` 等低概率拐点 token）；同步吃透 **PPO / DPO / GRPO / Dr. GRPO / DAPO / CISPO** 公式、KL（k1/k3）与熵崩，对照 Day 21 推导、Step 0 零方差死锁与 E-cost。笔记与面试定稿见 `notes/m4_day2.md`。
+  - [x] **M4-Day 3（多领域融合与在策略蒸馏 MOPD，2026-12-10）**：Scale-Out 28 专家 RL → Scale-In **MOPD（Multi-Teacher On-Policy Distillation）**；同步吃透 **LoRA / 量化 / 离线 SFT vs 离策略蒸馏 vs 在策略蒸馏 / FKL vs RKL vs JSD**，对照 `S3-teacher` 三次全败（`--fp32-master` 排雷）、`S3-onpolicy` 与手写 40 步双教师 MOPD（`musttool 100%`）。笔记与面试定稿见 `notes/m4_day3.md`。
+  - [x] **M4-Day 4（Agent 基础设施 Forge V2.0 + 数据飞轮 MSynth，2026-12-12）**：万卡半异步解耦、训推不一致（Train-Inference Mismatch）与 MoE Routing Replay、多轮 `response_mask=0` 梯度真相、RLVR 硬验证器（Mill）与防 Reward Hacking，对照 Day 18/28–31 沙箱 + `asyncio.to_thread` + FSDP2 + `musttool` 造题。笔记与面试定稿见 `notes/m4_day4.md`。
+- [ ] **Day 44**：模拟面试：限时 10 分钟讲清楚项目，再回答大厂后训练/Agent 面试官连环深挖。
+- [ ] **Day 45**：复盘，结合模拟面试反馈查漏补缺，正式开启春招投递。
 
 ## 选做（时间和预算有余再做）
 
